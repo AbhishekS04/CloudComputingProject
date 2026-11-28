@@ -357,6 +357,7 @@ const Visualizer2D = memo(function Visualizer2D({
       writeCursor: 0,
       rrCounter: 0,
       lcTieCursor: 0,
+      lcLastPicked: {},
       clientCursor: 0,
       spawnAcc: 0,
       metricAcc: 0,
@@ -991,21 +992,22 @@ const Visualizer2D = memo(function Visualizer2D({
       const algo = ALGORITHMS[stateRef.current.algoIdx];
       if (algo === 'LEAST CONN') {
         const inLiveMode = useSimulationStore.getState().clusterMode === 'live';
+        let pick = healthy[0];
         let minLoad = Infinity;
-        const loads = new Array(healthy.length);
+        let minSeq = Infinity;
         for (let i = 0; i < healthy.length; i++) {
           const sIdx = healthy[i];
+          const srvId = srvs[sIdx]?.id ?? sIdx;
           const liveLoad = getActiveServerInFlight(sIdx) + (inLiveMode ? (srvs[sIdx].conn || 0) : 0);
-          loads[i] = liveLoad;
-          if (liveLoad < minLoad) minLoad = liveLoad;
+          const seq = eng.lcLastPicked[srvId] || 0;
+          if (liveLoad < minLoad || (liveLoad === minLoad && seq < minSeq)) {
+            minLoad = liveLoad;
+            minSeq = seq;
+            pick = sIdx;
+          }
         }
-        const tied = [];
-        for (let i = 0; i < healthy.length; i++) {
-          if (loads[i] === minLoad) tied.push(healthy[i]);
-        }
-        if (tied.length === 1) return tied[0];
-        const pick = tied[eng.lcTieCursor % tied.length];
-        eng.lcTieCursor++;
+        eng.lcTieCursor += 1;
+        eng.lcLastPicked[srvs[pick]?.id ?? pick] = eng.lcTieCursor;
         return pick;
       }
       if (algo === 'IP HASH') {

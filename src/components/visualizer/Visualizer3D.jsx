@@ -2271,6 +2271,7 @@ export const LoadBalancerVisualizer = memo(function LoadBalancerVisualizer({ the
     }
     let rrCounter = 0;
     let lcTieCursor = 0;
+    const lcLastPicked = {};
 
     const ROUTE_TABLES = [];
     const wireGlows = [];
@@ -2867,21 +2868,23 @@ export const LoadBalancerVisualizer = memo(function LoadBalancerVisualizer({ the
         return pick;
       } else if (algo === 'LEAST CONN') {
         const inLiveMode = useSimulationStore.getState().clusterMode === 'live';
+        let pick = healthy[0];
         let minLoad = Infinity;
-        const loads = new Array(healthy.length);
+        let minSeq = Infinity;
         for (let i = 0; i < healthy.length; i++) {
           const sIdx = healthy[i];
+          const srvId = STATE.servers[sIdx]?.storeId || STATE.servers[sIdx]?.id || sIdx;
           const liveLoad = getActiveServerInFlight(sIdx) + (inLiveMode ? (STATE.servers[sIdx].connections || 0) : 0);
-          loads[i] = liveLoad;
-          if (liveLoad < minLoad) minLoad = liveLoad;
+          const seq = lcLastPicked[srvId] || 0;
+          if (liveLoad < minLoad || (liveLoad === minLoad && seq < minSeq)) {
+            minLoad = liveLoad;
+            minSeq = seq;
+            pick = sIdx;
+          }
         }
-        const tied = [];
-        for (let i = 0; i < healthy.length; i++) {
-          if (loads[i] === minLoad) tied.push(healthy[i]);
-        }
-        if (tied.length === 1) return tied[0];
-        const pick = tied[lcTieCursor % tied.length];
-        lcTieCursor++;
+        lcTieCursor += 1;
+        const pickedId = STATE.servers[pick]?.storeId || STATE.servers[pick]?.id || pick;
+        lcLastPicked[pickedId] = lcTieCursor;
         return pick;
       } else {
         const client = STATE.clients[clientIdx];

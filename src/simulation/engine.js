@@ -1,4 +1,4 @@
-import { useSimulationStore } from '../store/simulationStore';
+import { useSimulationStore, getLastAlgorithmSyncAt } from '../store/simulationStore';
 import { generateMockRequest } from './trafficGenerator';
 import { algorithmManager } from './loadBalancingAlgorithms';
 import { calculateServerLatency } from '../utils/calculations';
@@ -114,6 +114,7 @@ class SimulationEngine {
       useSimulationStore.setState((state) => ({
         servers: state.servers.map((s) => ({
           ...s,
+          ...(state.clusterMode === 'dummy' ? { activeConnections: 0 } : {}),
           totalRequests: 0,
           successfulRequests: 0,
           failedRequests: 0,
@@ -124,6 +125,7 @@ class SimulationEngine {
           successfulRequests: 0,
           failedRequests: 0,
           currentRps: 0,
+          ...(state.clusterMode === 'dummy' ? { activeConnectionsTotal: 0 } : {}),
         },
       }));
     };
@@ -628,6 +630,7 @@ class SimulationEngine {
       const validBackendAlgo = ['ROUND_ROBIN', 'LEAST_CONNECTIONS', 'IP_HASH'].includes(backendAlgoRaw)
         ? backendAlgoRaw
         : null;
+      const algoRecentlyChanged = Date.now() - getLastAlgorithmSyncAt() < 4000;
 
       useSimulationStore.setState((state) => {
         if (state.clusterMode !== 'live') return state;
@@ -653,7 +656,7 @@ class SimulationEngine {
         return {
           lbOnline: true,
           lbPaused: Boolean(statsData?.lb_paused),
-          ...(validBackendAlgo ? { algorithm: validBackendAlgo } : {}),
+          ...(validBackendAlgo && !algoRecentlyChanged ? { algorithm: validBackendAlgo } : {}),
           servers: mappedServers,
           metrics: {
             ...state.metrics,
@@ -1020,6 +1023,7 @@ class SimulationEngine {
       ]
     }));
 
+    const holdMs = selectedServer.status === 'degraded' ? 1100 : 450;
     setTimeout(() => {
       useSimulationStore.setState((state) => ({
         servers: state.servers.map((s) => {
@@ -1033,7 +1037,7 @@ class SimulationEngine {
           return s;
         })
       }));
-    }, 1200);
+    }, holdMs);
   }
 
   flushSecondMetrics(now) {

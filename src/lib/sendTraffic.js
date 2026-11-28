@@ -1,5 +1,5 @@
 import { simulationEngine } from '../simulation/engine';
-import { useSimulationStore } from '../store/simulationStore';
+import { useSimulationStore, awaitPendingAlgorithmSync } from '../store/simulationStore';
 import { getGatewayUrl, getVmBaseUrl, KNOWN_VMS } from './gatewayConfig';
 
 /**
@@ -107,6 +107,9 @@ export async function sendOne({
   onLog,
 } = {}) {
   const cleanUrl = (url || getGatewayUrl()).replace(/\/+$/, '');
+  if (!directVm) {
+    await awaitPendingAlgorithmSync();
+  }
   const timestamp = nowTimestamp();
   const isDirect =
     directVm ||
@@ -363,6 +366,7 @@ export async function runStressTest({
   const total = Math.max(1, Math.min(5000, Number(count) || 1));
   const workers = Math.max(1, Math.min(64, Number(concurrency) || 10));
   const cleanUrl = (url || getGatewayUrl()).replace(/\/+$/, '');
+  await awaitPendingAlgorithmSync();
 
   onLog?.({
     id: `stress-start-${Date.now()}`,
@@ -427,6 +431,7 @@ export async function runContinuousStream({
   onProgress,
 } = {}) {
   const cleanUrl = (url || getGatewayUrl()).replace(/\/+$/, '');
+  await awaitPendingAlgorithmSync();
   const rps = Math.max(1, Math.min(50, Number(rate) || 5));
   const intervalMs = 1000 / rps;
   const hasFiniteCount = count !== null && count !== undefined && Number.isFinite(Number(count)) && Number(count) > 0;
@@ -515,6 +520,7 @@ export async function runOverloadCrashTest({
   onProgress,
 } = {}) {
   const cleanUrl = (url || getGatewayUrl()).replace(/\/+$/, '');
+  await awaitPendingAlgorithmSync();
   const floodCount = Math.max(15, Math.min(500, Number(count) || 60));
   const totalSteps = 15 + floodCount + 15;
   let doneSteps = 0;
@@ -797,6 +803,7 @@ export async function runWithLbSurvivalTest({
   onProgress,
 } = {}) {
   const cleanUrl = (url || getGatewayUrl()).replace(/\/+$/, '');
+  await awaitPendingAlgorithmSync();
   onLog?.({
     id: `wlb-hdr-${Date.now()}`,
     level: 'success',
@@ -833,6 +840,7 @@ export async function runWithLbSurvivalTest({
  */
 export async function runShowcaseDemo({ url = getGatewayUrl(), signal, onLog, onProgress } = {}) {
   const cleanUrl = (url || getGatewayUrl()).replace(/\/+$/, '');
+  await awaitPendingAlgorithmSync();
   onLog?.({
     id: `demo-start-${Date.now()}`,
     level: 'info',

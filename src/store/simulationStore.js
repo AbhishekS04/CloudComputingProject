@@ -5,6 +5,46 @@ import { ALGORITHM_INFO, algorithmManager } from '../simulation/loadBalancingAlg
 import { calculateServerLatency } from '../utils/calculations';
 import { getGatewayUrl } from '../lib/gatewayConfig';
 
+let lastAlgorithmSyncAt = 0;
+let pendingAlgorithmSync = null;
+
+export function getLastAlgorithmSyncAt() {
+  return lastAlgorithmSyncAt;
+}
+
+export async function awaitPendingAlgorithmSync() {
+  if (pendingAlgorithmSync) {
+    try {
+      await pendingAlgorithmSync;
+    } catch {
+      // ignore network error; caller will still proceed
+    }
+  }
+}
+
+function syncRemoteAlgorithm(algorithm) {
+  const baseUrl = getGatewayUrl();
+  if (!baseUrl) return null;
+  const backendAlgo = algorithm.toLowerCase();
+  if (!['round_robin', 'least_connections', 'ip_hash'].includes(backendAlgo)) {
+    return null;
+  }
+  lastAlgorithmSyncAt = Date.now();
+  const req = fetch(`${baseUrl}/api/algorithm`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ algorithm: backendAlgo })
+  })
+    .catch(() => {})
+    .finally(() => {
+      if (pendingAlgorithmSync === req) {
+        pendingAlgorithmSync = null;
+      }
+    });
+  pendingAlgorithmSync = req;
+  return req;
+}
+
 const initDefaultDarkMode = () => {
   if (typeof document === 'undefined') return true;
   const root = document.documentElement;
@@ -43,7 +83,7 @@ export const useSimulationStore = create((set, get) => ({
     currentRps: 0,
     avgLatency: 22,
     peakRps: 6,
-    activeConnectionsTotal: 36
+    activeConnectionsTotal: 0
   },
 
   // Rolling time series metrics for Recharts
@@ -77,16 +117,26 @@ export const useSimulationStore = create((set, get) => ({
     const serverPool = isLive ? DEFAULT_SERVERS : DUMMY_SERVERS;
     set((state) => ({
       clusterMode: mode,
-      servers: serverPool.map((s) => ({ ...s, totalRequests: 0, successfulRequests: 0, failedRequests: 0 })),
+      servers: serverPool.map((s) => ({
+        ...s,
+        activeConnections: 0,
+        totalRequests: 0,
+        successfulRequests: 0,
+        failedRequests: 0,
+      })),
       metrics: {
         ...state.metrics,
         totalRequests: 0,
         successfulRequests: 0,
         failedRequests: 0,
         currentRps: 0,
+        activeConnectionsTotal: 0,
       },
       selectedNode: { type: 'lb', id: 'load-balancer' }
     }));
+    if (isLive) {
+      syncRemoteAlgorithm(get().algorithm);
+    }
     get().addEvent({
       type: isLive ? 'success' : 'info',
       title: isLive ? 'Real-Time Azure Mode Activated' : 'Dummy Simulation Mode Activated',
@@ -197,14 +247,8 @@ export const useSimulationStore = create((set, get) => ({
     if (ALGORITHM_INFO[algorithm]) {
       algorithmManager.reset();
       set({ algorithm });
-      const baseUrl = getGatewayUrl();
-      if (baseUrl && get().clusterMode === 'live') {
-        const backendAlgo = algorithm.toLowerCase();
-        fetch(`${baseUrl}/api/algorithm`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ algorithm: backendAlgo })
-        }).catch(() => {});
+      if (get().clusterMode === 'live') {
+        syncRemoteAlgorithm(algorithm);
       }
       get().addEvent({
         type: 'info',

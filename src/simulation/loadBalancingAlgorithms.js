@@ -56,13 +56,15 @@ export const ALGORITHM_INFO = {
 class LoadBalancingAlgorithmManager {
   constructor() {
     this.roundRobinIndex = 0;
-    this.leastConnTieIndex = 0;
+    this.leastConnSeq = 0;
+    this.leastConnLastPicked = {};
     this.weightedCurrentWeights = {};
   }
 
   reset() {
     this.roundRobinIndex = 0;
-    this.leastConnTieIndex = 0;
+    this.leastConnSeq = 0;
+    this.leastConnLastPicked = {};
     this.weightedCurrentWeights = {};
   }
 
@@ -107,15 +109,24 @@ class LoadBalancingAlgorithmManager {
   }
 
   leastConnections(servers) {
+    let pick = null;
     let minConns = Infinity;
+    let minSeq = Infinity;
+
     for (const s of servers) {
       const conns = s.activeConnections ?? 0;
-      if (conns < minConns) minConns = conns;
+      const seq = this.leastConnLastPicked[s.id] ?? 0;
+      if (conns < minConns || (conns === minConns && seq < minSeq)) {
+        minConns = conns;
+        minSeq = seq;
+        pick = s;
+      }
     }
-    const tied = servers.filter((s) => (s.activeConnections ?? 0) === minConns);
-    if (tied.length === 1) return tied[0];
-    const pick = tied[this.leastConnTieIndex % tied.length];
-    this.leastConnTieIndex = (this.leastConnTieIndex + 1) % tied.length;
+
+    if (pick) {
+      this.leastConnSeq += 1;
+      this.leastConnLastPicked[pick.id] = this.leastConnSeq;
+    }
     return pick;
   }
 
