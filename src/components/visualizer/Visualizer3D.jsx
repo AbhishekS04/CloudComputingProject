@@ -1570,6 +1570,7 @@ const VISUALIZER_3D_STYLES = `
           min-height: 390px;
           height: 420px;
           overflow: hidden;
+          contain: layout style paint;
           background: #f6f1e6;
           font-family: 'JetBrains Mono', monospace;
           color: #23211e;
@@ -1605,6 +1606,7 @@ const VISUALIZER_3D_STYLES = `
           height: 100%;
           cursor: default;
           touch-action: none;
+          contain: layout style paint;
           z-index: 5;
         }
 
@@ -1640,9 +1642,7 @@ const VISUALIZER_3D_STYLES = `
         }
 
         .lb-iso-visualizer .metric-card {
-          background: rgba(253, 251, 247, 0.88);
-          backdrop-filter: blur(12px);
-          -webkit-backdrop-filter: blur(12px);
+          background: rgba(253, 251, 247, 0.94);
           border: 1px solid rgba(35, 33, 30, 0.12);
           border-radius: 12px;
           padding: 7px 13px;
@@ -1689,8 +1689,7 @@ const VISUALIZER_3D_STYLES = `
         }
 
         .lb-iso-visualizer .neo-btn {
-          background: rgba(253, 251, 247, 0.92);
-          backdrop-filter: blur(10px);
+          background: rgba(253, 251, 247, 0.96);
           color: #23211e;
           border: 1px solid rgba(35, 33, 30, 0.16);
           border-radius: 10px;
@@ -1866,8 +1865,7 @@ const VISUALIZER_3D_STYLES = `
         .lb-iso-visualizer .zoom-pill {
           display: inline-flex;
           align-items: center;
-          background: rgba(253, 251, 247, 0.92);
-          backdrop-filter: blur(10px);
+          background: rgba(253, 251, 247, 0.96);
           border: 1px solid rgba(35, 33, 30, 0.16);
           border-radius: 10px;
           box-shadow: 0 2px 8px rgba(35, 33, 30, 0.07);
@@ -2265,10 +2263,13 @@ export const LoadBalancerVisualizer = memo(function LoadBalancerVisualizer({ the
       }
       isPaused = !useSimulationStore.getState().isRunning;
       targetRPS = useSimulationStore.getState().targetRps;
-      currentAlgoIdx = useSimulationStore.getState().algorithm === 'LEAST_CONNECTIONS' ? 1 : 0;
+      const initAlgo = useSimulationStore.getState().algorithm;
+      currentAlgoIdx = initAlgo === 'LEAST_CONNECTIONS' ? 1 : initAlgo === 'IP_HASH' ? 2 : 0;
       syncHudMetrics(useSimulationStore.getState());
     }
     let rrCounter = 0;
+    let lcTieCursor = 0;
+    const lcLastPicked = {};
 
     const ROUTE_TABLES = [];
     const wireGlows = [];
@@ -2625,7 +2626,7 @@ export const LoadBalancerVisualizer = memo(function LoadBalancerVisualizer({ the
         b.flash = Math.max(0, b.flash - dt * 3.2);
       });
 
-      // Apply combined bounce + hover lift transforms smoothly
+      // Apply combined bounce + hover lift transforms smoothly (dirty-checked for 120Hz zero idle DOM churn)
       if (lbNodeRef && (!introState || !introState.active)) {
         const b = nodeBounces.get('lb');
         const hv = nodeHovers.get('lb');
@@ -2633,8 +2634,16 @@ export const LoadBalancerVisualizer = memo(function LoadBalancerVisualizer({ the
         const flash = b ? b.flash : 0;
         const idleBreath = currentLbOnline && !isPaused ? 0.14 + 0.08 * Math.sin(nowMs * 0.0032) : 0;
         const haloOp = Math.max(flash * 0.72, hv ? hv.glow * 0.55 : 0, idleBreath);
-        lbNodeRef.bounceG.setAttribute('transform', `translate(0, ${dy.toFixed(2)})`);
-        lbNodeRef.haloRing.setAttribute('opacity', haloOp.toFixed(2));
+        const dyKey = dy.toFixed(2);
+        const haloKey = haloOp.toFixed(2);
+        if (lbNodeRef._lastDy !== dyKey) {
+          lbNodeRef._lastDy = dyKey;
+          lbNodeRef.bounceG.setAttribute('transform', `translate(0, ${dyKey})`);
+        }
+        if (lbNodeRef._lastHalo !== haloKey) {
+          lbNodeRef._lastHalo = haloKey;
+          lbNodeRef.haloRing.setAttribute('opacity', haloKey);
+        }
       }
 
       STATE.servers.forEach((srv) => {
@@ -2646,12 +2655,27 @@ export const LoadBalancerVisualizer = memo(function LoadBalancerVisualizer({ the
         const dy = (b ? b.offset : 0) + (hv ? hv.lift : 0);
         const flash = b ? b.flash : 0;
         const haloOp = Math.max(flash * 0.75, hv ? hv.glow * 0.55 : 0);
-        sRef.block.bounceG.setAttribute('transform', `translate(0, ${dy.toFixed(2)})`);
-        sRef.block.haloRing.setAttribute('opacity', haloOp.toFixed(2));
+        const dyKey = dy.toFixed(2);
+        const haloKey = haloOp.toFixed(2);
+        if (sRef._lastDy !== dyKey) {
+          sRef._lastDy = dyKey;
+          sRef.block.bounceG.setAttribute('transform', `translate(0, ${dyKey})`);
+        }
+        if (sRef._lastHalo !== haloKey) {
+          sRef._lastHalo = haloKey;
+          sRef.block.haloRing.setAttribute('opacity', haloKey);
+        }
         if (sRef.block.led1 && sRef.srv.healthy) {
           const ledCol = flash > 0.35 ? palette.srvLedFlash1 : palette.srvLedIdle;
-          sRef.block.led1.setAttribute('fill', ledCol);
-          sRef.block.led2.setAttribute('fill', flash > 0.55 ? palette.srvLedFlash2 : palette.srvLedIdle);
+          const led2Col = flash > 0.55 ? palette.srvLedFlash2 : palette.srvLedIdle;
+          if (sRef._lastLed1 !== ledCol) {
+            sRef._lastLed1 = ledCol;
+            sRef.block.led1.setAttribute('fill', ledCol);
+          }
+          if (sRef._lastLed2 !== led2Col) {
+            sRef._lastLed2 = led2Col;
+            sRef.block.led2.setAttribute('fill', led2Col);
+          }
         }
       });
 
@@ -2663,12 +2687,17 @@ export const LoadBalancerVisualizer = memo(function LoadBalancerVisualizer({ the
         const hv = nodeHovers.get(client.id);
         const dy = (b ? b.offset * 0.55 : 0) + (hv ? hv.lift * 0.85 : 0);
         const flash = b ? b.flash : 0;
-        cRef.laptop.bounceG.setAttribute('transform', `translate(0, ${dy.toFixed(2)})`);
+        const dyKey = dy.toFixed(2);
+        if (cRef._lastDy !== dyKey) {
+          cRef._lastDy = dyKey;
+          cRef.laptop.bounceG.setAttribute('transform', `translate(0, ${dyKey})`);
+        }
         if (cRef.laptop.heroBannerPath) {
-          cRef.laptop.heroBannerPath.setAttribute(
-            'fill',
-            flash > 0.30 ? palette.lapHeroFlash : palette.lapHero
-          );
+          const heroFill = flash > 0.30 ? palette.lapHeroFlash : palette.lapHero;
+          if (cRef._lastHeroFill !== heroFill) {
+            cRef._lastHeroFill = heroFill;
+            cRef.laptop.heroBannerPath.setAttribute('fill', heroFill);
+          }
         }
       });
 
@@ -2678,14 +2707,18 @@ export const LoadBalancerVisualizer = memo(function LoadBalancerVisualizer({ the
         if (lbLightPulseAge > 0) {
           lbLightPulseAge = Math.max(0, lbLightPulseAge - dt);
         }
-        const phase = Math.floor(performance.now() / 160);
+        const phase = Math.floor(nowMs / 160);
         const pulseBoost = lbLightPulseAge > 0;
-        lbNodeRef.lbLights.portLeds.forEach((p, pIdx) => {
-          const lit = pulseBoost ? ((pIdx + phase) % 2 === 0) : (pIdx === (phase % lbNodeRef.lbLights.portLeds.length));
-          p.el.setAttribute('opacity', lit ? '1' : '0.42');
-        });
-        lbNodeRef.lbLights.hbLed1.setAttribute('opacity', pulseBoost || phase % 4 === 0 ? '1' : '0.45');
-        lbNodeRef.lbLights.hbLed2.setAttribute('opacity', pulseBoost || phase % 4 === 2 ? '1' : '0.45');
+        const lightKey = `${phase}:${pulseBoost ? 1 : 0}`;
+        if (lbNodeRef._lastLightKey !== lightKey) {
+          lbNodeRef._lastLightKey = lightKey;
+          lbNodeRef.lbLights.portLeds.forEach((p, pIdx) => {
+            const lit = pulseBoost ? ((pIdx + phase) % 2 === 0) : (pIdx === (phase % lbNodeRef.lbLights.portLeds.length));
+            p.el.setAttribute('opacity', lit ? '1' : '0.42');
+          });
+          lbNodeRef.lbLights.hbLed1.setAttribute('opacity', pulseBoost || phase % 4 === 0 ? '1' : '0.45');
+          lbNodeRef.lbLights.hbLed2.setAttribute('opacity', pulseBoost || phase % 4 === 2 ? '1' : '0.45');
+        }
       }
 
       for (let i = activeRipples.length - 1; i >= 0; i--) {
@@ -2832,6 +2865,25 @@ export const LoadBalancerVisualizer = memo(function LoadBalancerVisualizer({ the
       return dir * maxAvoid * 6.8;
     }
 
+    function hashClientKey(str) {
+      let h = 2166136261;
+      for (let i = 0; i < str.length; i++) {
+        h ^= str.charCodeAt(i);
+        h = Math.imul(h, 16777619);
+      }
+      return h >>> 0;
+    }
+
+    function getActiveServerInFlight(srvIdx) {
+      const targetRoute = serverRouteIndices[srvIdx];
+      if (targetRoute === undefined) return 0;
+      let count = 0;
+      for (let k = 0; k < activeSlots.length; k++) {
+        if (pktRoute[activeSlots[k]] === targetRoute) count++;
+      }
+      return count;
+    }
+
     function pickHealthyServerIdx(clientIdx = 0) {
       const healthy = [];
       for (let i = 0; i < STATE.servers.length; i++) {
@@ -2845,15 +2897,29 @@ export const LoadBalancerVisualizer = memo(function LoadBalancerVisualizer({ the
         rrCounter++;
         return pick;
       } else if (algo === 'LEAST CONN') {
-        let best = healthy[0];
-        for (let i = 1; i < healthy.length; i++) {
-          if (STATE.servers[healthy[i]].connections < STATE.servers[best].connections) {
-            best = healthy[i];
+        const inLiveMode = useSimulationStore.getState().clusterMode === 'live';
+        let pick = healthy[0];
+        let minLoad = Infinity;
+        let minSeq = Infinity;
+        for (let i = 0; i < healthy.length; i++) {
+          const sIdx = healthy[i];
+          const srvId = STATE.servers[sIdx]?.storeId || STATE.servers[sIdx]?.id || sIdx;
+          const liveLoad = getActiveServerInFlight(sIdx) + (inLiveMode ? (STATE.servers[sIdx].connections || 0) : 0);
+          const seq = lcLastPicked[srvId] || 0;
+          if (liveLoad < minLoad || (liveLoad === minLoad && seq < minSeq)) {
+            minLoad = liveLoad;
+            minSeq = seq;
+            pick = sIdx;
           }
         }
-        return best;
+        lcTieCursor += 1;
+        const pickedId = STATE.servers[pick]?.storeId || STATE.servers[pick]?.id || pick;
+        lcLastPicked[pickedId] = lcTieCursor;
+        return pick;
       } else {
-        return healthy[clientIdx % healthy.length];
+        const client = STATE.clients[clientIdx];
+        const clientKey = client?.ip || client?.label || `client-${clientIdx}`;
+        return healthy[hashClientKey(clientKey) % healthy.length];
       }
     }
 
@@ -2998,9 +3064,13 @@ export const LoadBalancerVisualizer = memo(function LoadBalancerVisualizer({ the
     function toggleServerHealth(srvIdx, forceState = undefined) {
       const srv = STATE.servers[srvIdx];
       if (!srv) return;
+      // In Live Azure mode, only authoritative health telemetry (forceState boolean) may change VM health.
+      if (typeof forceState !== 'boolean' && useSimulationStore.getState().clusterMode === 'live') {
+        return;
+      }
       srv.healthy = typeof forceState === 'boolean' ? forceState : !srv.healthy;
       if (IS_LIVE_BACKEND && typeof forceState !== 'boolean') {
-        useSimulationStore.getState().toggleServerStatus(srv.id);
+        useSimulationStore.getState().toggleServerStatus(srv.storeId || srv.id);
       }
 
       const refs = serverNodeRefs.get(srv.id);
@@ -3171,8 +3241,12 @@ export const LoadBalancerVisualizer = memo(function LoadBalancerVisualizer({ the
     }
 
     function cycleAlgorithm() {
+      const storeAlgos = ['ROUND_ROBIN', 'LEAST_CONNECTIONS', 'IP_HASH'];
       currentAlgoIdx = (currentAlgoIdx + 1) % ALGORITHMS.length;
       applyAlgorithmName(ALGORITHMS[currentAlgoIdx]);
+      if (IS_LIVE_BACKEND) {
+        useSimulationStore.getState().setAlgorithm(storeAlgos[currentAlgoIdx] || 'ROUND_ROBIN');
+      }
     }
 
     function applyRequestRate(rps) {
@@ -3576,6 +3650,7 @@ export const LoadBalancerVisualizer = memo(function LoadBalancerVisualizer({ the
           'stroke-width': '2.1',
           display: 'none',
         });
+        el.style.willChange = 'transform';
         packetsG.appendChild(el);
         svgPacketNodes.push(el);
         svgPacketMeta.push({ disp: false, type: -1, r: '6.0' });
@@ -3765,7 +3840,11 @@ export const LoadBalancerVisualizer = memo(function LoadBalancerVisualizer({ the
           shadowEl: srvBlock.shadowPath,
           pillEl: null,
           onMove: () => refreshServerWire(srv),
-          onClick: () => toggleServerHealth(idx),
+          onClick: () => {
+            if (useSimulationStore.getState().clusterMode !== 'live') {
+              toggleServerHealth(idx);
+            }
+          },
         });
 
         serverNodeRefs.set(srv.id, {
@@ -4297,11 +4376,6 @@ export const LoadBalancerVisualizer = memo(function LoadBalancerVisualizer({ the
 
     buildCompleteSVGScene();
     syncViewportSize();
-    if (useSimulationStore.getState().clusterMode === 'dummy') {
-      for (let i = 0; i < STATE.clients.length; i++) {
-        spawnPacket(clientRouteIndices[i], STATE.clients[i].dashed ? 2 : 0, 1, 1.0, i, true);
-      }
-    }
 
     let lastTime = performance.now();
     let spawnAccumulator = 0;
@@ -4317,7 +4391,7 @@ export const LoadBalancerVisualizer = memo(function LoadBalancerVisualizer({ the
       rafId = requestAnimationFrame(renderLoop);
       const rawDt = (now - lastTime) * 0.001;
       if (rawDt <= 0) return;
-      const dt = Math.min(rawDt, 0.05);
+      const dt = Math.min(rawDt, 0.033);
       lastTime = now;
 
       // Damped silky camera pan & zoom interpolation
@@ -4430,65 +4504,37 @@ export const LoadBalancerVisualizer = memo(function LoadBalancerVisualizer({ the
 
       updateMacroAndSpringAnimations(dt, now);
 
-      if (!isPaused) {
+      const currentMode = useSimulationStore.getState().clusterMode;
+      spawnAccumulator = 0;
 
-        const currentMode = useSimulationStore.getState().clusterMode;
-        const speedMult = targetRPS >= 1000 ? 1.45 : targetRPS >= 180 ? 1.22 : 1.0;
-
-        if (currentMode === 'dummy' && currentLbOnline) {
-          const visualEmitRate =
-            targetRPS <= 12
-              ? 3.2
-              : targetRPS <= 45
-              ? 7.5
-              : targetRPS <= 180
-              ? 14
-              : targetRPS <= 1000
-              ? 22
-              : 30;
-
-          spawnAccumulator += dt * visualEmitRate;
-          let attempts = 0;
-          while (spawnAccumulator >= 1.0 && attempts < nClients * 2) {
-            spawnAccumulator -= 1.0;
-            attempts++;
-            const cIdx = clientCursor % nClients;
-            clientCursor++;
-            const client = STATE.clients[cIdx];
-            const pType = client && client.dashed ? 2 : 0;
-            spawnPacket(clientRouteIndices[cIdx], pType, 1, speedMult, cIdx, false);
-          }
-          if (spawnAccumulator > 3) spawnAccumulator = 0;
-        } else {
-          // Live Azure Mode: paced queue emission -> silky smooth evenly spaced dots, zero clumping
-          spawnAccumulator = 0;
-          for (let c = 0; c < nClients; c++) {
-            clientCooldowns[c] = Math.max(0, clientCooldowns[c] - dt);
-          }
-          const minGapSec = livePacketQueue.length > 14 ? 0.065 : livePacketQueue.length > 5 ? 0.095 : 0.12;
-          let spawnedThisFrame = 0;
-          while (livePacketQueue.length > 0 && spawnedThisFrame < nClients) {
-            let pickedClient = -1;
-            for (let scan = 0; scan < nClients; scan++) {
-              const cand = (clientCursor + scan) % nClients;
-              const rC = clientRouteIndices[cand];
-              if (clientCooldowns[cand] <= 0 && rC !== undefined && canSpawnOnRoute(rC, 1)) {
-                pickedClient = cand;
-                break;
-              }
-            }
-            if (pickedClient === -1) break;
-            clientCursor = (pickedClient + 1) % (nClients || 1);
-            const item = livePacketQueue.shift();
-            const rC = clientRouteIndices[pickedClient];
-            const flags = (item.directNoLb ? 1 : 0) | (!item.isSuccess ? 2 : 0);
-            const pType = !item.isSuccess ? 3 : 0;
-            spawnPacket(rC, pType, 1, 1.18, pickedClient, false, item.sIdx, flags, item.latency || 0);
-            clientCooldowns[pickedClient] = minGapSec;
-            spawnedThisFrame++;
+      // Always drain queued request animations (live SSE/HTTP events + user-triggered Stream/Burst/1-Req in Dummy mode)
+      for (let c = 0; c < nClients; c++) {
+        clientCooldowns[c] = Math.max(0, clientCooldowns[c] - dt);
+      }
+      const minGapSec = livePacketQueue.length > 14 ? 0.065 : livePacketQueue.length > 5 ? 0.095 : 0.12;
+      let spawnedThisFrame = 0;
+      while (livePacketQueue.length > 0 && spawnedThisFrame < nClients) {
+        let pickedClient = -1;
+        for (let scan = 0; scan < nClients; scan++) {
+          const cand = (clientCursor + scan) % nClients;
+          const rC = clientRouteIndices[cand];
+          if (clientCooldowns[cand] <= 0 && rC !== undefined && canSpawnOnRoute(rC, 1)) {
+            pickedClient = cand;
+            break;
           }
         }
+        if (pickedClient === -1) break;
+        clientCursor = (pickedClient + 1) % (nClients || 1);
+        const item = livePacketQueue.shift();
+        const rC = clientRouteIndices[pickedClient];
+        const flags = (item.directNoLb ? 1 : 0) | (!item.isSuccess ? 2 : 0);
+        const pType = !item.isSuccess ? 3 : 0;
+        spawnPacket(rC, pType, 1, 1.18, pickedClient, false, item.sIdx, flags, item.latency || 0);
+        clientCooldowns[pickedClient] = minGapSec;
+        spawnedThisFrame++;
+      }
 
+      if (!isPaused || activeSlots.length > 0) {
         for (let k = activeSlots.length - 1; k >= 0; k--) {
           const i = activeSlots[k];
 
@@ -4528,7 +4574,11 @@ export const LoadBalancerVisualizer = memo(function LoadBalancerVisualizer({ the
                   if (route && sRoute) {
                     triggerLBSwitchingArc(route.endPt, sRoute.startPt);
                   }
-                  spawnPacket(sRouteIdx, isErr ? 3 : 0, 1, 1.18, originC, true, targetSrv, flags, latMs);
+                  const algoNow = ALGORITHMS[currentAlgoIdx];
+                  const lcSpeed = currentMode === 'dummy' && algoNow === 'LEAST CONN'
+                    ? [1.08, 0.72, 1.28][targetSrv % 3]
+                    : 1.18;
+                  spawnPacket(sRouteIdx, isErr ? 3 : 0, 1, lcSpeed, originC, true, targetSrv, flags, latMs);
                 } else {
                   spawnPacket(clientRouteIndices[originC] ?? rIdx, 3, -1, 1.15, originC, true, -1, flags | 2, latMs);
                 }
@@ -4541,8 +4591,12 @@ export const LoadBalancerVisualizer = memo(function LoadBalancerVisualizer({ the
                 const prefix = isDirect ? 'DIRECT 200' : '200 OK';
                 const latText = msVal > 0 ? `${prefix} · ${msVal}ms` : prefix;
                 triggerNodeImpact(srv.id, route ? route.endPt : null, palette.rippleReq, latText);
+                const algoNow = ALGORITHMS[currentAlgoIdx];
+                const retSpeed = currentMode === 'dummy' && algoNow === 'LEAST CONN'
+                  ? [1.08, 0.72, 1.28][srvIdx % 3]
+                  : 1.18;
                 // Smooth green return response packet Server -> LB
-                spawnPacket(rIdx, 1, -1, 1.18, originC, true, srvIdx, flags, latMs);
+                spawnPacket(rIdx, 1, -1, retSpeed, originC, true, srvIdx, flags, latMs);
               } else if (srv) {
                 triggerNodeImpact(srv.id, route ? route.endPt : null, '#ef4444', '503 CRASHED');
                 spawnPacket(rIdx, 3, -1, 1.18, originC, true, srvIdx, flags | 2, latMs);
@@ -4575,21 +4629,16 @@ export const LoadBalancerVisualizer = memo(function LoadBalancerVisualizer({ the
         }
 
         metricTimer += dt;
-        if (currentMode === 'dummy' && metricTimer >= 1.0) {
+        if (currentMode === 'dummy' && metricTimer >= 0.65) {
           metricTimer = 0;
-          const healthyCount = STATE.servers.filter((s) => s.healthy).length || 1;
-          const loadShare = Math.round(
-            (3 / healthyCount) * (targetRPS >= 1000 ? 22 : targetRPS >= 180 ? 14 : targetRPS >= 45 ? 6 : 0)
-          );
-          const connMult = targetRPS >= 5000 ? 14 : targetRPS >= 1000 ? 7 : targetRPS >= 180 ? 3 : 1;
+          const activeLoadShare = activeSlots.length > 0 ? Math.min(24, activeSlots.length * 2) : 0;
 
           STATE.servers.forEach((srv, idx) => {
             if (!srv.healthy) return;
-            const baseCpu = 34 + ((idx * 11) % 28);
-            const jitter = Math.floor(Math.random() * 7) - 3;
-            srv.cpu = Math.min(99, Math.max(12, baseCpu + loadShare + jitter));
-            const baseConn = 12 + ((idx * 3) % 10);
-            srv.connections = Math.round(baseConn * connMult * (3 / healthyCount) + Math.floor(Math.random() * 4));
+            const liveConns = getActiveServerInFlight(idx);
+            const targetCpu = Math.min(99, Math.max(12, 16 + liveConns * 9 + activeLoadShare));
+            srv.cpu = Math.round((srv.cpu || 20) * 0.55 + targetCpu * 0.45);
+            srv.connections = liveConns;
           });
           refreshServerPillsUI();
         }
@@ -4634,14 +4683,10 @@ export const LoadBalancerVisualizer = memo(function LoadBalancerVisualizer({ the
         const circleEl = svgPacketNodes[idxPool];
         const meta = svgPacketMeta[idxPool];
 
-        circleEl.setAttribute('cx', px.toFixed(1));
-        circleEl.setAttribute('cy', py.toFixed(1));
-
-        const rStr = scale === 1.0 ? '6.0' : (6.0 * scale).toFixed(1);
-        if (meta.r !== rStr) {
-          meta.r = rStr;
-          circleEl.setAttribute('r', rStr);
-        }
+        circleEl.style.transform =
+          scale === 1.0
+            ? `translate3d(${px.toFixed(2)}px, ${py.toFixed(2)}px, 0)`
+            : `translate3d(${px.toFixed(2)}px, ${py.toFixed(2)}px, 0) scale(${scale.toFixed(3)})`;
 
         const pType = pktType[i];
         if (meta.type !== pType) {
@@ -4692,12 +4737,19 @@ export const LoadBalancerVisualizer = memo(function LoadBalancerVisualizer({ the
         st.servers.forEach((s, i) => {
           const nextHealthy = s.status === 'healthy';
           const healthChanged = STATE.servers[i].healthy !== nextHealthy;
+          STATE.servers[i].storeId = s.id;
           STATE.servers[i].name = s.name;
+          STATE.servers[i].publicIp = s.publicIp || s.ip || STATE.servers[i].publicIp;
           STATE.servers[i].cpu = s.cpu ?? 25;
           STATE.servers[i].connections = s.activeConnections ?? 0;
           STATE.servers[i].totalRequests = s.totalRequests ?? 0;
           STATE.servers[i].avgLatency = s.avgLatency ?? 0;
           STATE.servers[i].status = s.status || 'healthy';
+          const refs = serverNodeRefs.get(STATE.servers[i].id);
+          if (refs?.block) {
+            if (refs.block.t1) refs.block.t1.textContent = s.name;
+            if (refs.block.subEl) refs.block.subEl.textContent = STATE.servers[i].publicIp || '';
+          }
           if (healthChanged) {
             toggleServerHealth(i, nextHealthy);
           } else {
@@ -4712,10 +4764,10 @@ export const LoadBalancerVisualizer = memo(function LoadBalancerVisualizer({ the
     });
     
     const onLbPacketEvent = (e) => {
-      const { serverId, isSuccess, directNoLb, latency } = e.detail || {};
+      const { serverId, isSuccess, directNoLb, latency, fromTick } = e.detail || {};
+      if (fromTick && useSimulationStore.getState().clusterMode === 'dummy') return;
       const nServers = STATE.servers.length;
       if (nServers === 0) return;
-      isPaused = false;
 
       let sIdx = STATE.servers.findIndex((s, idx) =>
         s.id === serverId ||

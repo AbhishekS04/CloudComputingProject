@@ -79,6 +79,31 @@ def test_least_connections_selection(mock_post, client):
 
 
 @patch("app.requests.post", side_effect=_mock_backend_post)
+def test_least_connections_rotates_fairly_when_idle_and_after_ties_change(mock_post, client):
+    test_client, app = client
+    res = test_client.post("/api/algorithm", json={"algorithm": "least_connections"})
+    assert res.status_code == 200
+
+    # Sequential requests where every node finishes immediately (0 active_connections each)
+    seq_picks = [
+        test_client.post("/api/request", json={}).get_json()["selected_server"]
+        for _ in range(6)
+    ]
+    assert seq_picks == [
+        "server-1", "server-2", "server-3",
+        "server-1", "server-2", "server-3",
+    ]
+
+    # When one node has higher load, tied idle nodes still rotate rather than sticking to server-1
+    app.tracker._servers["server-2"]["active_connections"] = 3
+    two_way_picks = [
+        test_client.post("/api/request", json={}).get_json()["selected_server"]
+        for _ in range(4)
+    ]
+    assert two_way_picks == ["server-1", "server-3", "server-1", "server-3"]
+
+
+@patch("app.requests.post", side_effect=_mock_backend_post)
 def test_skips_unhealthy_server(mock_post, client):
     test_client, app = client
     app.tracker.update_health("server-2", False)

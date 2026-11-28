@@ -21,6 +21,7 @@ import SettingsPage from './pages/SettingsPage';
 import { simulationEngine } from './simulation/engine';
 import { initSoundSystem } from './lib/sound';
 import { CustomScrollbar } from './components/ui/CustomScrollbar';
+import { BifrostPreloader } from './components/ui/BifrostPreloader';
 
 const loadMonitoringDashboardPage = () => import('./pages/MonitoringDashboardPage');
 const loadAboutPage = () => import('./pages/AboutPage');
@@ -142,6 +143,7 @@ export default function App() {
           <BrowserRouter>
             <AppRoutes />
             <CustomScrollbar />
+            <BifrostPreloader />
           </BrowserRouter>
         </SkulletProvider>
       </BlurFadeThemeTransition>
