@@ -332,7 +332,9 @@ npm run build`;
                 Architecture, API &amp; Contributors
               </h1>
               <p className="mt-3 max-w-3xl text-sm sm:text-[15px] leading-relaxed text-neutral-600 dark:text-neutral-300">
-                Technical
+                Technical reference for BIFROST — a Layer-7 HTTP load balancer written in Python Flask,
+                deployed across a 4-VM cluster on Microsoft Azure Central India, and paired with a React
+                telemetry interface.
               </p>
 
               <div className="mt-5 flex flex-wrap items-center gap-2.5">
