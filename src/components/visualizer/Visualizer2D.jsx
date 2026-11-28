@@ -352,6 +352,8 @@ const Visualizer2D = memo(function Visualizer2D({
       pktTargetSrv: new Int16Array(MAX_PACKETS),
       pktFlags: new Uint8Array(MAX_PACKETS),
       pktLatencyMs: new Float32Array(MAX_PACKETS),
+      activeSlots: [],
+      pktSlotPos: new Int16Array(MAX_PACKETS).fill(-1),
       liveQueue: [],
       clientCooldowns: new Float32Array(8),
       writeCursor: 0,
@@ -371,6 +373,7 @@ const Visualizer2D = memo(function Visualizer2D({
 
   // DOM Element Refs for Direct SVG Attribute Updates
   const packetDomRefs = useRef([]);
+  const packetMetaRef = useRef([]);
   const rippleDomRefs = useRef([]);
   const toastDomRefs = useRef([]);
   const waveDomRefs = useRef([]);
@@ -591,8 +594,8 @@ const Visualizer2D = memo(function Visualizer2D({
 
       if (!ignoreHeadway) {
         const HEADWAY = 0.14;
-        for (let i = 0; i < MAX_PACKETS; i++) {
-          if (eng.pktActive[i] === 0) continue;
+        for (let k = 0; k < eng.activeSlots.length; k++) {
+          const i = eng.activeSlots[k];
           if (eng.pktRoute[i] === routeIdx && eng.pktDir[i] === dir) {
             if (dir === 1 && eng.pktU[i] < HEADWAY) return false;
             if (dir === -1 && eng.pktU[i] > 1.0 - HEADWAY) return false;
@@ -612,6 +615,8 @@ const Visualizer2D = memo(function Visualizer2D({
       if (slot === -1) return false;
 
       eng.pktActive[slot] = 1;
+      eng.pktSlotPos[slot] = eng.activeSlots.length;
+      eng.activeSlots.push(slot);
       eng.pktRoute[slot] = routeIdx;
       eng.pktType[slot] = type;
       eng.pktDir[slot] = dir;
@@ -638,9 +643,12 @@ const Visualizer2D = memo(function Visualizer2D({
   const clearPackets = useCallback(() => {
     const eng = engineRef.current;
     eng.pktActive.fill(0);
+    eng.pktSlotPos.fill(-1);
+    eng.activeSlots.length = 0;
     if (eng.liveQueue) eng.liveQueue.length = 0;
-    packetDomRefs.current.forEach((el) => {
+    packetDomRefs.current.forEach((el, idx) => {
       if (el) el.setAttribute('display', 'none');
+      if (packetMetaRef.current[idx]) packetMetaRef.current[idx].disp = false;
     });
   }, []);
 
@@ -974,8 +982,8 @@ const Visualizer2D = memo(function Visualizer2D({
       if (!sRoute) return 0;
       const targetRoute = sRoute.routeIdx;
       let count = 0;
-      for (let i = 0; i < MAX_PACKETS; i++) {
-        if (eng.pktActive[i] && eng.pktRoute[i] === targetRoute) count++;
+      for (let k = 0; k < eng.activeSlots.length; k++) {
+        if (eng.pktRoute[eng.activeSlots[k]] === targetRoute) count++;
       }
       return count;
     };
@@ -1024,7 +1032,7 @@ const Visualizer2D = memo(function Visualizer2D({
       rafId = requestAnimationFrame(tick);
       const rawDt = (now - lastTime) * 0.001;
       if (rawDt <= 0) return;
-      const dt = Math.min(rawDt, 0.05);
+      const dt = Math.min(rawDt, 0.033);
       lastTime = now;
 
       const { targetRPS: rps, isPaused: paused } = stateRef.current;
@@ -1032,15 +1040,20 @@ const Visualizer2D = memo(function Visualizer2D({
       const nClients = positionedClients.length;
       const eng = engineRef.current;
 
-      let hasAnyActivePacket = eng.liveQueue.length > 0;
-      if (!hasAnyActivePacket) {
-        for (let i = 0; i < MAX_PACKETS; i++) {
-          if (eng.pktActive[i]) {
-            hasAnyActivePacket = true;
-            break;
+      const deactivateSlot = (slot) => {
+        eng.pktActive[slot] = 0;
+        const pos = eng.pktSlotPos[slot];
+        if (pos !== -1) {
+          const last = eng.activeSlots.pop();
+          if (last !== undefined && last !== slot) {
+            eng.activeSlots[pos] = last;
+            eng.pktSlotPos[last] = pos;
           }
+          eng.pktSlotPos[slot] = -1;
         }
-      }
+      };
+
+      const hasAnyActivePacket = eng.liveQueue.length > 0 || eng.activeSlots.length > 0;
 
       if (!paused || hasAnyActivePacket) {
         // 1. Update Hooke's Law Spring Bounces
@@ -1154,8 +1167,9 @@ const Visualizer2D = memo(function Visualizer2D({
             const cr = clientRoutes[cand];
             let laneClear = true;
             if (cr) {
-              for (let k = 0; k < MAX_PACKETS; k++) {
-                if (eng.pktActive[k] && eng.pktRoute[k] === cr.routeIdx && eng.pktDir[k] === 1 && eng.pktU[k] < 0.14) {
+              for (let k = 0; k < eng.activeSlots.length; k++) {
+                const sSlot = eng.activeSlots[k];
+                if (eng.pktRoute[sSlot] === cr.routeIdx && eng.pktDir[sSlot] === 1 && eng.pktU[sSlot] < 0.14) {
                   laneClear = false;
                   break;
                 }
@@ -1178,8 +1192,8 @@ const Visualizer2D = memo(function Visualizer2D({
         }
 
         // 3. Advance Active Packets Along LUTs
-        for (let i = 0; i < MAX_PACKETS; i++) {
-          if (eng.pktActive[i] === 0) continue;
+        for (let k = eng.activeSlots.length - 1; k >= 0; k--) {
+          const i = eng.activeSlots[k];
 
           const dir = eng.pktDir[i];
           const uNext = eng.pktU[i] + dir * eng.pktSpeed[i] * dt;
@@ -1194,7 +1208,7 @@ const Visualizer2D = memo(function Visualizer2D({
             const latMs = eng.pktLatencyMs[i];
             const isDirect = (flags & 1) !== 0;
             const isErr = (flags & 2) !== 0 || eng.pktType[i] === 3;
-            eng.pktActive[i] = 0;
+            deactivateSlot(i);
 
             // A) Client -> LB Input Port
             if (dir === 1 && rIdx < nClients) {
@@ -1286,43 +1300,44 @@ const Visualizer2D = memo(function Visualizer2D({
             eng.metricAcc = 0;
             const srvs = stateRef.current.servers;
             const healthyCount = srvs.filter((s) => s.healthy).length;
-            let activeTotal = 0;
-            for (let k = 0; k < MAX_PACKETS; k++) {
-              if (eng.pktActive[k]) activeTotal++;
-            }
+            const activeTotal = eng.activeSlots.length;
             const loadShare = activeTotal > 0 ? Math.min(24, activeTotal * 2) : 0;
 
-            setServers((prev) =>
-              prev.map((s, idx) => {
+            setServers((prev) => {
+              let changed = false;
+              const next = prev.map((s, idx) => {
                 if (!s.healthy) return s;
                 const liveConns = getActiveServerInFlight(idx);
                 const targetCpu = Math.min(98, Math.max(12, 16 + liveConns * 9 + loadShare));
                 const nextCpu = Math.round((s.cpu || 20) * 0.55 + targetCpu * 0.45);
+                if (s.cpu === nextCpu && s.conn === liveConns) return s;
+                changed = true;
                 return { ...s, cpu: nextCpu, conn: liveConns };
-              })
-            );
+              });
+              return changed ? next : prev;
+            });
 
             const dns = 18;
             const dispatch = rps >= 1000 ? 31 : 24;
             const exec = healthyCount > 0 ? 42 + Math.round(loadShare * 0.8) : 0;
-            setMetrics({
-              dns,
-              dispatch,
-              server: exec,
-              rtt: healthyCount > 0 ? dns + dispatch + exec : 0
-            });
+            const rtt = healthyCount > 0 ? dns + dispatch + exec : 0;
+            setMetrics((prev) =>
+              prev.dns === dns && prev.dispatch === dispatch && prev.server === exec && prev.rtt === rtt
+                ? prev
+                : { dns, dispatch, server: exec, rtt }
+            );
           }
         } else {
           eng.metricAcc = 0;
         }
       }
 
-      // 5. Render Active Packets with Collision-Free Duplex Passing Lanes
+      // 5. Render Active Packets with Collision-Free Duplex Passing Lanes (GPU transform + dirty cache)
       let renderedCount = 0;
       const PASS_WINDOW = 0.16;
 
-      for (let i = 0; i < MAX_PACKETS && renderedCount < SVG_PACKET_POOL; i++) {
-        if (eng.pktActive[i] === 0) continue;
+      for (let k = 0; k < eng.activeSlots.length && renderedCount < SVG_PACKET_POOL; k++) {
+        const i = eng.activeSlots[k];
 
         const rIdx = eng.pktRoute[i];
         const route = routeTables[rIdx];
@@ -1334,8 +1349,9 @@ const Visualizer2D = memo(function Visualizer2D({
 
         // Cosine-bell duplex passing offset when opposing packets pass on the same wire
         let maxAvoid = 0;
-        for (let j = 0; j < MAX_PACKETS; j++) {
-          if (eng.pktActive[j] === 0 || j === i) continue;
+        for (let m = 0; m < eng.activeSlots.length; m++) {
+          const j = eng.activeSlots[m];
+          if (j === i) continue;
           if (eng.pktRoute[j] === rIdx && eng.pktDir[j] !== dir) {
             const dist = Math.abs(u - eng.pktU[j]);
             if (dist < PASS_WINDOW) {
@@ -1358,33 +1374,49 @@ const Visualizer2D = memo(function Visualizer2D({
           scale = 0.28 + 0.72 * (1 - Math.pow(1 - t, 2));
         }
 
-        const el = packetDomRefs.current[renderedCount++];
+        const idxPool = renderedCount++;
+        const el = packetDomRefs.current[idxPool];
         if (!el) continue;
 
-        el.setAttribute('cx', px.toFixed(2));
-        el.setAttribute('cy', py.toFixed(2));
-        el.setAttribute('r', (6.2 * scale).toFixed(2));
+        let meta = packetMetaRef.current[idxPool];
+        if (!meta) {
+          meta = { disp: false, type: -1 };
+          packetMetaRef.current[idxPool] = meta;
+        }
+
+        el.style.transform =
+          scale === 1.0
+            ? `translate3d(${px.toFixed(2)}px, ${py.toFixed(2)}px, 0)`
+            : `translate3d(${px.toFixed(2)}px, ${py.toFixed(2)}px, 0) scale(${scale.toFixed(3)})`;
 
         const pType = eng.pktType[i];
-        if (pType === 0) {
-          el.setAttribute('fill', paletteRef.current.pktReqFill);
-          el.setAttribute('stroke', paletteRef.current.pktReqStroke);
-        } else if (pType === 1) {
-          el.setAttribute('fill', paletteRef.current.pktResFill);
-          el.setAttribute('stroke', paletteRef.current.pktResStroke);
-        } else if (pType === 3) {
-          el.setAttribute('fill', '#ef4444');
-          el.setAttribute('stroke', '#7f1d1d');
-        } else {
-          el.setAttribute('fill', paletteRef.current.pktHandFill);
-          el.setAttribute('stroke', paletteRef.current.pktHandStroke);
+        if (meta.type !== pType) {
+          meta.type = pType;
+          if (pType === 0) {
+            el.setAttribute('fill', paletteRef.current.pktReqFill);
+            el.setAttribute('stroke', paletteRef.current.pktReqStroke);
+          } else if (pType === 1) {
+            el.setAttribute('fill', paletteRef.current.pktResFill);
+            el.setAttribute('stroke', paletteRef.current.pktResStroke);
+          } else if (pType === 3) {
+            el.setAttribute('fill', '#ef4444');
+            el.setAttribute('stroke', '#7f1d1d');
+          } else {
+            el.setAttribute('fill', paletteRef.current.pktHandFill);
+            el.setAttribute('stroke', paletteRef.current.pktHandStroke);
+          }
         }
-        el.setAttribute('display', 'inline');
+        if (!meta.disp) {
+          meta.disp = true;
+          el.setAttribute('display', 'inline');
+        }
       }
 
       for (let i = renderedCount; i < SVG_PACKET_POOL; i++) {
         const el = packetDomRefs.current[i];
-        if (el && el.getAttribute('display') !== 'none') {
+        const meta = packetMetaRef.current[i];
+        if (el && (!meta || meta.disp)) {
+          if (meta) meta.disp = false;
           el.setAttribute('display', 'none');
         }
       }
@@ -1436,6 +1468,7 @@ const Visualizer2D = memo(function Visualizer2D({
     <div
       className={`lb-iso-visualizer relative w-full h-[470px] sm:h-[580px] lg:h-[690px] overflow-hidden select-none ${isDark ? 'lb-theme-dark' : ''}`}
       style={{
+        contain: 'layout style paint',
         fontFamily: "'JetBrains Mono', monospace",
         background: isDark
           ? 'radial-gradient(circle at 50% 48%, #221f2b 0%, #16141c 68%, #0e0d12 100%)'
@@ -1794,6 +1827,7 @@ const Visualizer2D = memo(function Visualizer2D({
                 stroke="#23211e"
                 strokeWidth="2.2"
                 display="none"
+                style={{ willChange: 'transform' }}
               />
             ))}
           </g>

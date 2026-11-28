@@ -1570,6 +1570,7 @@ const VISUALIZER_3D_STYLES = `
           min-height: 390px;
           height: 420px;
           overflow: hidden;
+          contain: layout style paint;
           background: #f6f1e6;
           font-family: 'JetBrains Mono', monospace;
           color: #23211e;
@@ -1605,6 +1606,7 @@ const VISUALIZER_3D_STYLES = `
           height: 100%;
           cursor: default;
           touch-action: none;
+          contain: layout style paint;
           z-index: 5;
         }
 
@@ -1640,9 +1642,7 @@ const VISUALIZER_3D_STYLES = `
         }
 
         .lb-iso-visualizer .metric-card {
-          background: rgba(253, 251, 247, 0.88);
-          backdrop-filter: blur(12px);
-          -webkit-backdrop-filter: blur(12px);
+          background: rgba(253, 251, 247, 0.94);
           border: 1px solid rgba(35, 33, 30, 0.12);
           border-radius: 12px;
           padding: 7px 13px;
@@ -1689,8 +1689,7 @@ const VISUALIZER_3D_STYLES = `
         }
 
         .lb-iso-visualizer .neo-btn {
-          background: rgba(253, 251, 247, 0.92);
-          backdrop-filter: blur(10px);
+          background: rgba(253, 251, 247, 0.96);
           color: #23211e;
           border: 1px solid rgba(35, 33, 30, 0.16);
           border-radius: 10px;
@@ -1866,8 +1865,7 @@ const VISUALIZER_3D_STYLES = `
         .lb-iso-visualizer .zoom-pill {
           display: inline-flex;
           align-items: center;
-          background: rgba(253, 251, 247, 0.92);
-          backdrop-filter: blur(10px);
+          background: rgba(253, 251, 247, 0.96);
           border: 1px solid rgba(35, 33, 30, 0.16);
           border-radius: 10px;
           box-shadow: 0 2px 8px rgba(35, 33, 30, 0.07);
@@ -2628,7 +2626,7 @@ export const LoadBalancerVisualizer = memo(function LoadBalancerVisualizer({ the
         b.flash = Math.max(0, b.flash - dt * 3.2);
       });
 
-      // Apply combined bounce + hover lift transforms smoothly
+      // Apply combined bounce + hover lift transforms smoothly (dirty-checked for 120Hz zero idle DOM churn)
       if (lbNodeRef && (!introState || !introState.active)) {
         const b = nodeBounces.get('lb');
         const hv = nodeHovers.get('lb');
@@ -2636,8 +2634,16 @@ export const LoadBalancerVisualizer = memo(function LoadBalancerVisualizer({ the
         const flash = b ? b.flash : 0;
         const idleBreath = currentLbOnline && !isPaused ? 0.14 + 0.08 * Math.sin(nowMs * 0.0032) : 0;
         const haloOp = Math.max(flash * 0.72, hv ? hv.glow * 0.55 : 0, idleBreath);
-        lbNodeRef.bounceG.setAttribute('transform', `translate(0, ${dy.toFixed(2)})`);
-        lbNodeRef.haloRing.setAttribute('opacity', haloOp.toFixed(2));
+        const dyKey = dy.toFixed(2);
+        const haloKey = haloOp.toFixed(2);
+        if (lbNodeRef._lastDy !== dyKey) {
+          lbNodeRef._lastDy = dyKey;
+          lbNodeRef.bounceG.setAttribute('transform', `translate(0, ${dyKey})`);
+        }
+        if (lbNodeRef._lastHalo !== haloKey) {
+          lbNodeRef._lastHalo = haloKey;
+          lbNodeRef.haloRing.setAttribute('opacity', haloKey);
+        }
       }
 
       STATE.servers.forEach((srv) => {
@@ -2649,12 +2655,27 @@ export const LoadBalancerVisualizer = memo(function LoadBalancerVisualizer({ the
         const dy = (b ? b.offset : 0) + (hv ? hv.lift : 0);
         const flash = b ? b.flash : 0;
         const haloOp = Math.max(flash * 0.75, hv ? hv.glow * 0.55 : 0);
-        sRef.block.bounceG.setAttribute('transform', `translate(0, ${dy.toFixed(2)})`);
-        sRef.block.haloRing.setAttribute('opacity', haloOp.toFixed(2));
+        const dyKey = dy.toFixed(2);
+        const haloKey = haloOp.toFixed(2);
+        if (sRef._lastDy !== dyKey) {
+          sRef._lastDy = dyKey;
+          sRef.block.bounceG.setAttribute('transform', `translate(0, ${dyKey})`);
+        }
+        if (sRef._lastHalo !== haloKey) {
+          sRef._lastHalo = haloKey;
+          sRef.block.haloRing.setAttribute('opacity', haloKey);
+        }
         if (sRef.block.led1 && sRef.srv.healthy) {
           const ledCol = flash > 0.35 ? palette.srvLedFlash1 : palette.srvLedIdle;
-          sRef.block.led1.setAttribute('fill', ledCol);
-          sRef.block.led2.setAttribute('fill', flash > 0.55 ? palette.srvLedFlash2 : palette.srvLedIdle);
+          const led2Col = flash > 0.55 ? palette.srvLedFlash2 : palette.srvLedIdle;
+          if (sRef._lastLed1 !== ledCol) {
+            sRef._lastLed1 = ledCol;
+            sRef.block.led1.setAttribute('fill', ledCol);
+          }
+          if (sRef._lastLed2 !== led2Col) {
+            sRef._lastLed2 = led2Col;
+            sRef.block.led2.setAttribute('fill', led2Col);
+          }
         }
       });
 
@@ -2666,12 +2687,17 @@ export const LoadBalancerVisualizer = memo(function LoadBalancerVisualizer({ the
         const hv = nodeHovers.get(client.id);
         const dy = (b ? b.offset * 0.55 : 0) + (hv ? hv.lift * 0.85 : 0);
         const flash = b ? b.flash : 0;
-        cRef.laptop.bounceG.setAttribute('transform', `translate(0, ${dy.toFixed(2)})`);
+        const dyKey = dy.toFixed(2);
+        if (cRef._lastDy !== dyKey) {
+          cRef._lastDy = dyKey;
+          cRef.laptop.bounceG.setAttribute('transform', `translate(0, ${dyKey})`);
+        }
         if (cRef.laptop.heroBannerPath) {
-          cRef.laptop.heroBannerPath.setAttribute(
-            'fill',
-            flash > 0.30 ? palette.lapHeroFlash : palette.lapHero
-          );
+          const heroFill = flash > 0.30 ? palette.lapHeroFlash : palette.lapHero;
+          if (cRef._lastHeroFill !== heroFill) {
+            cRef._lastHeroFill = heroFill;
+            cRef.laptop.heroBannerPath.setAttribute('fill', heroFill);
+          }
         }
       });
 
@@ -2681,14 +2707,18 @@ export const LoadBalancerVisualizer = memo(function LoadBalancerVisualizer({ the
         if (lbLightPulseAge > 0) {
           lbLightPulseAge = Math.max(0, lbLightPulseAge - dt);
         }
-        const phase = Math.floor(performance.now() / 160);
+        const phase = Math.floor(nowMs / 160);
         const pulseBoost = lbLightPulseAge > 0;
-        lbNodeRef.lbLights.portLeds.forEach((p, pIdx) => {
-          const lit = pulseBoost ? ((pIdx + phase) % 2 === 0) : (pIdx === (phase % lbNodeRef.lbLights.portLeds.length));
-          p.el.setAttribute('opacity', lit ? '1' : '0.42');
-        });
-        lbNodeRef.lbLights.hbLed1.setAttribute('opacity', pulseBoost || phase % 4 === 0 ? '1' : '0.45');
-        lbNodeRef.lbLights.hbLed2.setAttribute('opacity', pulseBoost || phase % 4 === 2 ? '1' : '0.45');
+        const lightKey = `${phase}:${pulseBoost ? 1 : 0}`;
+        if (lbNodeRef._lastLightKey !== lightKey) {
+          lbNodeRef._lastLightKey = lightKey;
+          lbNodeRef.lbLights.portLeds.forEach((p, pIdx) => {
+            const lit = pulseBoost ? ((pIdx + phase) % 2 === 0) : (pIdx === (phase % lbNodeRef.lbLights.portLeds.length));
+            p.el.setAttribute('opacity', lit ? '1' : '0.42');
+          });
+          lbNodeRef.lbLights.hbLed1.setAttribute('opacity', pulseBoost || phase % 4 === 0 ? '1' : '0.45');
+          lbNodeRef.lbLights.hbLed2.setAttribute('opacity', pulseBoost || phase % 4 === 2 ? '1' : '0.45');
+        }
       }
 
       for (let i = activeRipples.length - 1; i >= 0; i--) {
@@ -3620,6 +3650,7 @@ export const LoadBalancerVisualizer = memo(function LoadBalancerVisualizer({ the
           'stroke-width': '2.1',
           display: 'none',
         });
+        el.style.willChange = 'transform';
         packetsG.appendChild(el);
         svgPacketNodes.push(el);
         svgPacketMeta.push({ disp: false, type: -1, r: '6.0' });
@@ -4360,7 +4391,7 @@ export const LoadBalancerVisualizer = memo(function LoadBalancerVisualizer({ the
       rafId = requestAnimationFrame(renderLoop);
       const rawDt = (now - lastTime) * 0.001;
       if (rawDt <= 0) return;
-      const dt = Math.min(rawDt, 0.05);
+      const dt = Math.min(rawDt, 0.033);
       lastTime = now;
 
       // Damped silky camera pan & zoom interpolation
@@ -4652,14 +4683,10 @@ export const LoadBalancerVisualizer = memo(function LoadBalancerVisualizer({ the
         const circleEl = svgPacketNodes[idxPool];
         const meta = svgPacketMeta[idxPool];
 
-        circleEl.setAttribute('cx', px.toFixed(1));
-        circleEl.setAttribute('cy', py.toFixed(1));
-
-        const rStr = scale === 1.0 ? '6.0' : (6.0 * scale).toFixed(1);
-        if (meta.r !== rStr) {
-          meta.r = rStr;
-          circleEl.setAttribute('r', rStr);
-        }
+        circleEl.style.transform =
+          scale === 1.0
+            ? `translate3d(${px.toFixed(2)}px, ${py.toFixed(2)}px, 0)`
+            : `translate3d(${px.toFixed(2)}px, ${py.toFixed(2)}px, 0) scale(${scale.toFixed(3)})`;
 
         const pType = pktType[i];
         if (meta.type !== pType) {

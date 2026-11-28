@@ -166,3 +166,37 @@ export function playDotOut(isError = false) {
     volume: isError ? 0.65 : 0.55,
   });
 }
+
+/**
+ * Plays the smooth portal-opening Cuelume cue during the BIFROST preloader zoom.
+ */
+export function playPreloaderOpen() {
+  if (!soundEnabled) return;
+  if (!audioUnlocked) {
+    safeUnlock().then((ok) => {
+      if (ok) {
+        audioUnlocked = true;
+        safePlay("open", { emphasis: "strong", volume: 0.9 });
+      }
+    });
+    return;
+  }
+  safePlay("open", { emphasis: "strong", volume: 0.9 });
+}
+
+/**
+ * Plays the warm settle cue when the BIFROST preloader finishes revealing the workspace.
+ */
+export function playPreloaderReady() {
+  if (!soundEnabled) return;
+  if (!audioUnlocked) {
+    safeUnlock().then((ok) => {
+      if (ok) {
+        audioUnlocked = true;
+        safePlay("ready", { emphasis: "normal", volume: 0.72 });
+      }
+    });
+    return;
+  }
+  safePlay("ready", { emphasis: "normal", volume: 0.72 });
+}
