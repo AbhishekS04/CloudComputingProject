@@ -44,7 +44,8 @@ export default function LogsPage() {
       const matchesStatus =
         selectedStatusFilter === 'ALL' ||
         (selectedStatusFilter === '200' && log.status === 200) ||
-        (selectedStatusFilter === '5xx' && log.status >= 500);
+        (selectedStatusFilter === '5xx' && log.status >= 500) ||
+        (selectedStatusFilter === 'CRASHED' && (log.statusText === 'CRASHED' || log.method === 'ALERT' || Boolean(log.error)));
 
       return matchesSearch && matchesServer && matchesStatus;
     });
@@ -149,6 +150,7 @@ export default function LogsPage() {
               { value: 'ALL', label: 'All Statuses' },
               { value: '200', label: '200 OK' },
               { value: '5xx', label: '5xx Errors' },
+              { value: 'CRASHED', label: '503 Crashed Only' },
             ]}
           />
         </div>
@@ -181,12 +183,14 @@ export default function LogsPage() {
               ) : (
                 filteredLogs.slice(0, 100).map((log) => {
                   const is200 = log.status === 200;
-                  const is503 = log.status === 503;
+                  const isCrash = log.statusText === 'CRASHED' || log.method === 'ALERT';
 
                   return (
                     <tr
                       key={log.id}
-                      className="hover:bg-cream-100/50 dark:hover:bg-charcoal-700/50 transition-colors font-mono"
+                      className={`hover:bg-cream-100/50 dark:hover:bg-charcoal-700/50 transition-colors font-mono ${
+                        isCrash ? 'bg-rose-50/70 dark:bg-rose-950/25' : ''
+                      }`}
                     >
                       <td className="py-3 px-4 font-bold text-charcoal-800 dark:text-cream-100">
                         {log.id}
@@ -205,12 +209,23 @@ export default function LogsPage() {
                         </div>
                       </td>
                       <td className="py-3 px-4">
-                        <span className="inline-block px-1.5 py-0.5 rounded bg-cream-200 dark:bg-charcoal-700 text-charcoal-700 dark:text-cream-200 text-[10px] font-bold mr-1.5">
-                          {log.method}
-                        </span>
-                        <span className="text-charcoal-600 dark:text-cream-300 font-sans text-xs">
-                          {log.endpoint}
-                        </span>
+                        <div>
+                          <span className={`inline-block px-1.5 py-0.5 rounded text-[10px] font-bold mr-1.5 ${
+                            isCrash
+                              ? 'bg-rose-200 dark:bg-rose-900/70 text-rose-800 dark:text-rose-200'
+                              : 'bg-cream-200 dark:bg-charcoal-700 text-charcoal-700 dark:text-cream-200'
+                          }`}>
+                            {log.method}
+                          </span>
+                          <span className="text-charcoal-600 dark:text-cream-300 font-sans text-xs">
+                            {log.endpoint}
+                          </span>
+                        </div>
+                        {log.error && (
+                          <p className="text-[10.5px] font-sans text-rose-600 dark:text-rose-400 mt-0.5">
+                            {log.error}
+                          </p>
+                        )}
                       </td>
                       <td className="py-3 px-4">
                         {log.server ? (

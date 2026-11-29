@@ -83,6 +83,7 @@ export const useTrafficRunnerStore = create((set, get) => ({
   noLbTarget: 'random',
   activeTask: null,
   sendingSingle: false,
+  scenarioBanner: null,
   progress: { completed: 0, total: 0, ok: 0, fail: 0 },
   dispatchLogs: [],
   showLogs: false,
@@ -93,6 +94,7 @@ export const useTrafficRunnerStore = create((set, get) => ({
   setDelaySec: (delaySec) => set({ delaySec }),
   setNoLbTarget: (noLbTarget) => set({ noLbTarget }),
   setSendingSingle: (sendingSingle) => set({ sendingSingle }),
+  setScenarioBanner: (scenarioBanner) => set({ scenarioBanner }),
   setShowLogs: (value) =>
     set((state) => ({
       showLogs: typeof value === 'function' ? value(state.showLogs) : Boolean(value),
@@ -161,7 +163,7 @@ export const useTrafficRunnerStore = create((set, get) => ({
   stopActiveTask: () => {
     activeAbortCtrl?.abort();
     activeAbortCtrl = null;
-    set({ activeTask: null });
+    set({ activeTask: null, scenarioBanner: null });
   },
 
   startTask: (taskName, runner, { openConsole = false } = {}) => {

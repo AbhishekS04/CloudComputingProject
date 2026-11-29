@@ -22,10 +22,6 @@ const ALGO_MAP = {
   'least-conn': 'LEAST_CONNECTIONS',
   least_connections: 'LEAST_CONNECTIONS',
   leastconn: 'LEAST_CONNECTIONS',
-  ih: 'IP_HASH',
-  ip_hash: 'IP_HASH',
-  'ip-hash': 'IP_HASH',
-  iphash: 'IP_HASH',
 };
 
 const TARGET_VM_MAP = {
@@ -176,7 +172,7 @@ export default function PacketTracerTerminal({ onHide }) {
         { tone: 'normal', text: '  show arp | show route             Inspect ARP table & routing table' },
         { tone: 'normal', text: '  connect <dummy-1|10.0.1.14|all>   Bring VM NIC up ("no shutdown")' },
         { tone: 'normal', text: '  disconnect <dummy-1|all>          Administratively shut down VM' },
-        { tone: 'normal', text: '  lb algo <rr|least_conn|ip_hash>   Switch LB scheduling policy' },
+        { tone: 'normal', text: '  lb algo <rr|least_conn>           Switch LB scheduling policy' },
         { tone: 'info', text: ' [3] TRAFFIC & DIAGNOSTICS:' },
         { tone: 'normal', text: '  ping -c 4 198.51.100.10 round_robin [--burst]' },
         { tone: 'normal', text: '  traceroute <ip>                   Trace path: wlan0 -> LB -> VM' },
@@ -282,7 +278,7 @@ export default function PacketTracerTerminal({ onHide }) {
         appendLines({ tone: 'ok', text: `%LB-POLICY: Algorithm set to ${nextAlgo}` });
         return;
       }
-      appendLines({ tone: 'warn', text: 'Usage: lb algo <round_robin | least_conn | ip_hash>' });
+      appendLines({ tone: 'warn', text: 'Usage: lb algo <round_robin | least_conn>' });
       return;
     }
 
@@ -617,7 +613,7 @@ export default function PacketTracerTerminal({ onHide }) {
             playHardModeWarning();
             appendLines({
               tone: 'err',
-              text: `%CLI-ERR: Unknown parameter "${tok}". Use algo: round_robin | least_conn | ip_hash`,
+              text: `%CLI-ERR: Unknown parameter "${tok}". Use algo: round_robin | least_conn`,
             });
             return;
           }

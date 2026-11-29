@@ -26,7 +26,7 @@ function syncRemoteAlgorithm(algorithm) {
   const baseUrl = getGatewayUrl();
   if (!baseUrl) return null;
   const backendAlgo = algorithm.toLowerCase();
-  if (!['round_robin', 'least_connections', 'ip_hash'].includes(backendAlgo)) {
+  if (!['round_robin', 'least_connections'].includes(backendAlgo)) {
     return null;
   }
   lastAlgorithmSyncAt = Date.now();
@@ -60,6 +60,7 @@ export const useSimulationStore = create((set, get) => ({
   isRunning: true,
   lbOnline: true,
   lbPaused: false,
+  recoveryVersion: 0,
   clusterMode: import.meta.env.VITE_CLUSTER_MODE || 'live', // 'live' | 'dummy'
   targetRps: 6, // Requests per second
   algorithm: 'ROUND_ROBIN',
@@ -496,9 +497,13 @@ export const useSimulationStore = create((set, get) => ({
       status: 'healthy',
       cpu: 24,
       memory: 40,
-      activeConnections: 4
+      activeConnections: 0,
+      crashReason: null
     }));
-    set({ servers });
+    set((state) => ({ servers, recoveryVersion: state.recoveryVersion + 1 }));
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('bifrost-cluster-recover', { detail: { serverId: null } }));
+    }
     get().addEvent({
       type: 'success',
       title: 'Cluster Fleet Restored',
@@ -517,7 +522,7 @@ export const useSimulationStore = create((set, get) => ({
         return {
           ...s,
           status: nextStatus,
-          activeConnections: nextStatus === 'disabled' ? 0 : 4,
+          activeConnections: nextStatus === 'disabled' ? 0 : 0,
           cpu: nextStatus === 'disabled' ? 0 : 25
         };
       }
@@ -525,6 +530,9 @@ export const useSimulationStore = create((set, get) => ({
     });
     set({ servers });
     const target = servers.find((s) => s.id === serverId);
+    if (target?.status === 'healthy' && typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('bifrost-cluster-recover', { detail: { serverId } }));
+    }
     get().addEvent({
       type: target?.status === 'healthy' ? 'success' : 'warning',
       title: `${target?.name || serverId} ${target?.status === 'healthy' ? 'Enabled' : 'Disabled'}`,
@@ -534,7 +542,8 @@ export const useSimulationStore = create((set, get) => ({
     });
   },
 
-  failServer: (serverId) => {
+  failServer: (serverId, reason = 'Host unreachable (503 Service Unavailable). Failing over active traffic.') => {
+    const crashTime = Date.now();
     const servers = get().servers.map((s) => {
       if (s.id === serverId) {
         return {
@@ -542,17 +551,35 @@ export const useSimulationStore = create((set, get) => ({
           status: 'failed',
           activeConnections: 0,
           cpu: 0,
-          memory: Math.round(s.memory * 0.3)
+          memory: Math.round(s.memory * 0.3),
+          crashReason: reason,
+          failedRequests: (s.failedRequests || 0) + 1,
         };
       }
       return s;
     });
-    set({ servers });
     const target = servers.find((s) => s.id === serverId);
+    const crashLog = {
+      id: `crash-${serverId}-${crashTime}`,
+      timestamp: crashTime,
+      client: { id: 'health-monitor', name: 'Cluster Monitor', ip: '172.16.0.4' },
+      server: target || { id: serverId, name: serverId, color: '#ef4444' },
+      serverName: `${target?.name || serverId} (${target?.publicIp || target?.ip || serverId})`,
+      endpoint: '/health (NODE CRASHED)',
+      method: 'ALERT',
+      latency: 0,
+      status: 503,
+      statusText: 'CRASHED',
+      error: reason,
+    };
+    set((state) => ({
+      servers,
+      requestLogs: [crashLog, ...state.requestLogs].slice(0, 200),
+    }));
     get().addEvent({
       type: 'error',
       title: `Server Outage: ${target?.name || serverId}`,
-      description: 'Host unreachable (503 Service Unavailable). Failing over active traffic.'
+      description: reason,
     });
   },
 
@@ -564,12 +591,16 @@ export const useSimulationStore = create((set, get) => ({
           status: 'healthy',
           cpu: 24,
           memory: 40,
-          activeConnections: 2
+          activeConnections: 0,
+          crashReason: null,
         };
       }
       return s;
     });
-    set({ servers });
+    set((state) => ({ servers, recoveryVersion: state.recoveryVersion + 1 }));
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('bifrost-cluster-recover', { detail: { serverId } }));
+    }
     const target = servers.find((s) => s.id === serverId);
     get().addEvent({
       type: 'success',

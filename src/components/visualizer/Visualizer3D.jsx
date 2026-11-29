@@ -43,7 +43,7 @@ function invIso(x, y) {
 // ============================================================================
 // 2. TOPOLOGY & CONSTANTS (NO CLUTTER BADGES, PURE CLIENTS -> LB -> SERVERS)
 // ============================================================================
-const ALGORITHMS = ['ROUND ROBIN', 'LEAST CONN', 'IP HASH'];
+const ALGORITHMS = ['ROUND ROBIN', 'LEAST CONN'];
 const RPS_LEVELS = [12, 45, 180, 1000, 5000];
 
 const CLIENT_PRESETS = [
@@ -2331,7 +2331,7 @@ export const LoadBalancerVisualizer = memo(function LoadBalancerVisualizer({ the
       isPaused = !useSimulationStore.getState().isRunning;
       targetRPS = useSimulationStore.getState().targetRps;
       const initAlgo = useSimulationStore.getState().algorithm;
-      currentAlgoIdx = initAlgo === 'LEAST_CONNECTIONS' ? 1 : initAlgo === 'IP_HASH' ? 2 : 0;
+      currentAlgoIdx = initAlgo === 'LEAST_CONNECTIONS' ? 1 : 0;
       syncHudMetrics(useSimulationStore.getState());
     }
     let rrCounter = 0;
@@ -2394,8 +2394,9 @@ export const LoadBalancerVisualizer = memo(function LoadBalancerVisualizer({ the
     const pktSpeed = new Float32Array(MAX_PACKETS);
     const pktClientOrigin = new Uint8Array(MAX_PACKETS);
     const pktTargetSrv = new Int16Array(MAX_PACKETS);
-    const pktFlags = new Uint8Array(MAX_PACKETS); // bit 1: directNoLb, bit 2: isErr
+    const pktFlags = new Uint8Array(MAX_PACKETS); // bit 1: directNoLb, bit 2: isErr, bit 4: healthCheck
     const pktLatencyMs = new Float32Array(MAX_PACKETS);
+    const pktToastText = new Array(MAX_PACKETS).fill(null);
 
     function activateSlot(slot) {
       if (pktActive[slot]) return;
@@ -2639,15 +2640,16 @@ export const LoadBalancerVisualizer = memo(function LoadBalancerVisualizer({ the
         if (portPt) {
           spawnPortRipple(portPt.x, portPt.y, rippleColor, nodeId === 'lb' ? 21 : 18);
         }
-        if (toastText && now - b.lastToast > 520 && serverNodeRefs.has(nodeId)) {
+        if (toastText && now - b.lastToast > 1050 && (serverNodeRefs.has(nodeId) || nodeId === 'lb')) {
           b.lastToast = now;
           const liveTop = getLiveNodeTopCenter(nodeId);
+          const isErrToast = rippleColor === '#ef4444';
           spawnMacroToast(
             liveTop.x,
-            liveTop.y - 38,
+            liveTop.y - (nodeId === 'lb' ? 44 : 38),
             toastText,
-            palette.toastOkBg,
-            palette.toastOkText
+            isErrToast ? palette.toastFailBg : palette.toastOkBg,
+            isErrToast ? palette.toastFailText : palette.toastOkText
           );
         }
       }
@@ -2863,7 +2865,8 @@ export const LoadBalancerVisualizer = memo(function LoadBalancerVisualizer({ the
       ignoreHeadway = false,
       targetSrv = -1,
       flags = 0,
-      latencyMs = 0
+      latencyMs = 0,
+      toastText = null
     ) {
       const route = ROUTE_TABLES[routeIdx];
       if (!route) return false;
@@ -2889,6 +2892,7 @@ export const LoadBalancerVisualizer = memo(function LoadBalancerVisualizer({ the
       pktTargetSrv[slot] = targetSrv;
       pktFlags[slot] = flags;
       pktLatencyMs[slot] = latencyMs;
+      pktToastText[slot] = toastText;
 
       const pxPerSec = 290 * speedMultiplier;
       pktSpeed[slot] = pxPerSec / Math.max(route.totalLen, 1);
@@ -2935,15 +2939,6 @@ export const LoadBalancerVisualizer = memo(function LoadBalancerVisualizer({ the
       return dir * maxAvoid * 6.8;
     }
 
-    function hashClientKey(str) {
-      let h = 2166136261;
-      for (let i = 0; i < str.length; i++) {
-        h ^= str.charCodeAt(i);
-        h = Math.imul(h, 16777619);
-      }
-      return h >>> 0;
-    }
-
     function getActiveServerInFlight(srvIdx) {
       const targetRoute = serverRouteIndices[srvIdx];
       if (targetRoute === undefined) return 0;
@@ -2987,9 +2982,9 @@ export const LoadBalancerVisualizer = memo(function LoadBalancerVisualizer({ the
         lcLastPicked[pickedId] = lcTieCursor;
         return pick;
       } else {
-        const client = STATE.clients[clientIdx];
-        const clientKey = client?.ip || client?.label || `client-${clientIdx}`;
-        return healthy[hashClientKey(clientKey) % healthy.length];
+        const pick = healthy[rrCounter % healthy.length];
+        rrCounter++;
+        return pick;
       }
     }
 
@@ -3337,7 +3332,7 @@ export const LoadBalancerVisualizer = memo(function LoadBalancerVisualizer({ the
     }
 
     function cycleAlgorithm() {
-      const storeAlgos = ['ROUND_ROBIN', 'LEAST_CONNECTIONS', 'IP_HASH'];
+      const storeAlgos = ['ROUND_ROBIN', 'LEAST_CONNECTIONS'];
       currentAlgoIdx = (currentAlgoIdx + 1) % ALGORITHMS.length;
       applyAlgorithmName(ALGORITHMS[currentAlgoIdx]);
       if (IS_LIVE_BACKEND) {
@@ -5156,13 +5151,22 @@ export const LoadBalancerVisualizer = memo(function LoadBalancerVisualizer({ the
       const currentMode = useSimulationStore.getState().clusterMode;
       spawnAccumulator = 0;
 
-      // Always drain queued request animations (live SSE/HTTP events + user-triggered Stream/Burst/1-Req in Dummy mode)
+      // Always drain queued request animations (live SSE/HTTP events + user-triggered Stream/Burst/1-Req/Scenario events)
       for (let c = 0; c < nClients; c++) {
         clientCooldowns[c] = Math.max(0, clientCooldowns[c] - dt);
       }
       const minGapSec = livePacketQueue.length > 14 ? 0.065 : livePacketQueue.length > 5 ? 0.095 : 0.12;
       let spawnedThisFrame = 0;
       while (livePacketQueue.length > 0 && spawnedThisFrame < nClients) {
+        const peekItem = livePacketQueue[0];
+        if (peekItem.healthCheck && serverRouteIndices[peekItem.sIdx] !== undefined) {
+          const hcItem = livePacketQueue.shift();
+          const sR = serverRouteIndices[hcItem.sIdx];
+          const hcFlags = (!hcItem.isSuccess ? 2 : 0) | 4;
+          spawnPacket(sR, 2, 1, 1.05, 0, true, hcItem.sIdx, hcFlags, hcItem.latency || 8, hcItem.toastText || 'HEALTHY');
+          spawnedThisFrame++;
+          continue;
+        }
         let pickedClient = -1;
         for (let scan = 0; scan < nClients; scan++) {
           const cand = (clientCursor + scan) % nClients;
@@ -5178,7 +5182,18 @@ export const LoadBalancerVisualizer = memo(function LoadBalancerVisualizer({ the
         const rC = clientRouteIndices[pickedClient];
         const flags = (item.directNoLb ? 1 : 0) | (!item.isSuccess ? 2 : 0);
         const pType = !item.isSuccess ? 3 : 0;
-        spawnPacket(rC, pType, 1, 1.18, pickedClient, false, item.sIdx, flags, item.latency || 0);
+        spawnPacket(
+          rC,
+          pType,
+          1,
+          1.18,
+          pickedClient,
+          false,
+          item.sIdx,
+          flags,
+          item.latency || 0,
+          item.toastText || (item.failoverFrom ? 'FAILOVER OK' : null)
+        );
         clientCooldowns[pickedClient] = minGapSec;
         spawnedThisFrame++;
       }
@@ -5198,17 +5213,19 @@ export const LoadBalancerVisualizer = memo(function LoadBalancerVisualizer({ the
             const tSrv = pktTargetSrv[i];
             const flags = pktFlags[i];
             const latMs = pktLatencyMs[i];
+            const toastTxt = pktToastText[i];
             const isDirect = (flags & 1) !== 0;
             const isErr = (flags & 2) !== 0 || pktType[i] === 3;
+            const isHealthCheck = (flags & 4) !== 0;
             deactivateSlot(i);
 
             if (dir === 1 && rIdx < nClients) {
               if (isDirect && tSrv >= 0 && serverRouteIndices[tSrv] !== undefined) {
                 const sRouteIdx = serverRouteIndices[tSrv];
-                spawnPacket(sRouteIdx, isErr ? 3 : 0, 1, 1.2, originC, true, tSrv, flags, latMs);
+                spawnPacket(sRouteIdx, isErr ? 3 : 0, 1, 1.2, originC, false, tSrv, flags, latMs, toastTxt);
               } else if (!currentLbOnline) {
                 triggerNodeImpact('lb', route ? route.endPt : null, '#ef4444', '502 LB OFFLINE');
-                spawnPacket(clientRouteIndices[originC] ?? rIdx, 3, -1, 1.15, originC, true, tSrv, flags | 2, latMs);
+                spawnPacket(clientRouteIndices[originC] ?? rIdx, 3, -1, 1.15, originC, true, tSrv, flags | 2, latMs, toastTxt);
               } else {
                 triggerNodeImpact('lb', route ? route.endPt : null, isErr ? '#ef4444' : palette.rippleReq);
                 let targetSrv = -1;
@@ -5227,46 +5244,60 @@ export const LoadBalancerVisualizer = memo(function LoadBalancerVisualizer({ the
                   const lcSpeed = currentMode === 'dummy' && algoNow === 'LEAST CONN'
                     ? [1.08, 0.72, 1.28][targetSrv % 3]
                     : 1.18;
-                  spawnPacket(sRouteIdx, isErr ? 3 : 0, 1, lcSpeed, originC, true, targetSrv, flags, latMs);
+                  spawnPacket(sRouteIdx, isErr ? 3 : 0, 1, lcSpeed, originC, true, targetSrv, flags, latMs, toastTxt);
                 } else {
-                  spawnPacket(clientRouteIndices[originC] ?? rIdx, 3, -1, 1.15, originC, true, -1, flags | 2, latMs);
+                  spawnPacket(clientRouteIndices[originC] ?? rIdx, 3, -1, 1.15, originC, true, -1, flags | 2, latMs, toastTxt);
                 }
               }
             } else if (dir === 1 && rIdx >= nClients) {
               const srvIdx = rIdx - nClients;
               const srv = STATE.servers[srvIdx];
-              if (srv && srv.healthy && !isErr) {
+              if (isHealthCheck && srv) {
+                const okHc = srv.healthy && !isErr;
+                triggerNodeImpact(
+                  srv.id,
+                  route ? route.endPt : null,
+                  okHc ? '#38bdf8' : '#ef4444',
+                  okHc ? (toastTxt || 'HEALTHY') : 'UNHEALTHY'
+                );
+                spawnPacket(rIdx, okHc ? 1 : 3, -1, 1.1, originC, true, srvIdx, flags, latMs, toastTxt);
+              } else if (srv && srv.healthy && !isErr) {
                 const msVal = Math.round(latMs || srv.avgLatency || 0);
-                const prefix = isDirect ? 'DIRECT 200' : '200 OK';
-                const latText = msVal > 0 ? `${prefix} · ${msVal}ms` : prefix;
+                const prefix = toastTxt || (isDirect ? 'DIRECT 200' : '200 OK');
+                const latText = msVal > 0 && !toastTxt ? `${prefix} · ${msVal}ms` : prefix;
                 triggerNodeImpact(srv.id, route ? route.endPt : null, palette.rippleReq, latText);
                 const algoNow = ALGORITHMS[currentAlgoIdx];
                 const retSpeed = currentMode === 'dummy' && algoNow === 'LEAST CONN'
                   ? [1.08, 0.72, 1.28][srvIdx % 3]
                   : 1.18;
                 // Smooth green return response packet Server -> LB
-                spawnPacket(rIdx, 1, -1, retSpeed, originC, true, srvIdx, flags, latMs);
+                spawnPacket(rIdx, 1, -1, retSpeed, originC, true, srvIdx, flags, latMs, toastTxt);
               } else if (srv) {
-                triggerNodeImpact(srv.id, route ? route.endPt : null, '#ef4444', '503 CRASHED');
-                spawnPacket(rIdx, 3, -1, 1.18, originC, true, srvIdx, flags | 2, latMs);
+                triggerNodeImpact(srv.id, route ? route.endPt : null, '#ef4444', toastTxt || '503 CRASHED');
+                spawnPacket(rIdx, 3, -1, 1.18, originC, true, srvIdx, flags | 2, latMs, toastTxt);
               }
             } else if (dir === -1 && rIdx >= nClients) {
               if (!isDirect) {
-                triggerNodeImpact('lb', route ? route.startPt : null, isErr ? '#ef4444' : palette.rippleRes);
+                triggerNodeImpact('lb', route ? route.startPt : null, isHealthCheck ? '#38bdf8' : isErr ? '#ef4444' : palette.rippleRes);
               }
-              const validClientIdx = originC < nClients ? originC : 0;
-              // Return response packet LB -> Client along actual wire
-              spawnPacket(
-                clientRouteIndices[validClientIdx],
-                isErr ? 3 : 1,
-                -1,
-                1.18,
-                validClientIdx,
-                true,
-                tSrv,
-                flags,
-                latMs
-              );
+              if (isHealthCheck) {
+                playDotOut(isErr);
+              } else {
+                const validClientIdx = originC < nClients ? originC : 0;
+                // Return response packet LB -> Client along actual wire
+                spawnPacket(
+                  clientRouteIndices[validClientIdx],
+                  isErr ? 3 : 1,
+                  -1,
+                  1.18,
+                  validClientIdx,
+                  true,
+                  tSrv,
+                  flags,
+                  latMs,
+                  toastTxt
+                );
+              }
             } else if (dir === -1 && rIdx < nClients) {
               const client = STATE.clients[rIdx];
               if (client && route) {
@@ -5379,7 +5410,7 @@ export const LoadBalancerVisualizer = memo(function LoadBalancerVisualizer({ the
 
       syncHudMetrics(st);
 
-      const desiredAlgo = st.algorithm === 'LEAST_CONNECTIONS' ? 'LEAST CONN' : st.algorithm === 'IP_HASH' ? 'IP HASH' : 'ROUND ROBIN';
+      const desiredAlgo = st.algorithm === 'LEAST_CONNECTIONS' ? 'LEAST CONN' : 'ROUND ROBIN';
       if (ALGORITHMS[currentAlgoIdx] !== desiredAlgo) {
         applyAlgorithmName(desiredAlgo);
       }
@@ -5415,7 +5446,7 @@ export const LoadBalancerVisualizer = memo(function LoadBalancerVisualizer({ the
     });
     
     const onLbPacketEvent = (e) => {
-      const { serverId, isSuccess, directNoLb, latency, fromTick } = e.detail || {};
+      const { serverId, isSuccess, directNoLb, healthCheck, failoverFrom, toastText, latency, fromTick } = e.detail || {};
       if (fromTick && useSimulationStore.getState().clusterMode === 'dummy') return;
       const nServers = STATE.servers.length;
       if (nServers === 0) return;
@@ -5432,13 +5463,16 @@ export const LoadBalancerVisualizer = memo(function LoadBalancerVisualizer({ the
       if (sIdx === -1) sIdx = rrCounter % nServers;
 
       // Represent any volume (10 reqs or 10,000 reqs) smoothly without flooding wires with dots
-      if (livePacketQueue.length >= 12) {
+      if (livePacketQueue.length >= 16) {
         livePacketQueue.shift();
       }
       livePacketQueue.push({
         sIdx,
         isSuccess: isSuccess !== false,
         directNoLb: Boolean(directNoLb),
+        healthCheck: Boolean(healthCheck),
+        failoverFrom: failoverFrom || null,
+        toastText: toastText || null,
         latency: latency || 0,
       });
     };

@@ -31,7 +31,6 @@ import { playHardModeWarning, playPlugSnap } from '../../lib/sound';
 import {
   ThreeDCube,
   Layers,
-  Activity,
   Flash,
   Flask,
   Play,
@@ -57,7 +56,6 @@ const IS_LIVE_BACKEND = true;
 const ALGORITHMS = [
   { id: 'ROUND_ROBIN', label: 'Round Robin' },
   { id: 'LEAST_CONNECTIONS', label: 'Least Conn' },
-  { id: 'IP_HASH', label: 'IP Hash' },
 ];
 
 class VisualizerStageBoundary extends React.Component {
@@ -366,7 +364,26 @@ export default function Visualizer() {
     }
   };
 
+  const isLeastConnections = algorithm === 'LEAST_CONNECTIONS';
+
+  useEffect(() => {
+    if (isLeastConnections && activeTask === 'stream') {
+      stopActiveTask();
+    }
+  }, [isLeastConnections, activeTask, stopActiveTask]);
+
+  const handleAlgorithmChange = (nextAlgo) => {
+    if (nextAlgo === 'LEAST_CONNECTIONS' && activeTask === 'stream') {
+      stopActiveTask();
+    }
+    setAlgorithm(nextAlgo);
+  };
+
   const handleToggleStream = () => {
+    if (isLeastConnections) {
+      handleBurst();
+      return;
+    }
     if (clusterMode === 'dummy' && hardMode) {
       playHardModeWarning();
       setHardModeTerminal(true);
@@ -673,17 +690,17 @@ export default function Visualizer() {
             {/* Smooth Algorithm Selector */}
             <SmoothDropdown
               value={algorithm}
-              onChange={(nextAlgo) => setAlgorithm(nextAlgo)}
+              onChange={handleAlgorithmChange}
               ariaLabel="Routing algorithm"
-              placement="auto"
+              placement="top"
               options={ALGORITHMS.map((a) => ({ value: a.id, label: a.label }))}
               triggerClassName="min-w-[116px]"
             />
           </div>
 
-          {/* Center: Reqs + Stream Capsule -> Burst -> 1 Req */}
+          {/* Center: Reqs + Stream/Burst Capsule -> Burst -> 1 Req */}
           <div className="flex flex-wrap items-center gap-1.5">
-            {/* Connected Reqs + Stream Capsule */}
+            {/* Connected Reqs + Stream (or Burst-only in Least Connections) Capsule */}
             <div className="inline-flex items-center h-8 rounded-xl bg-white dark:bg-[#22212B] border border-[#DDD6C6] dark:border-white/[0.1] overflow-hidden shadow-2xs focus-within:ring-2 focus-within:ring-[#007AFF]/35">
               <label className="inline-flex items-center gap-1 h-full pl-2.5 pr-2 cursor-text">
                 <input
@@ -702,58 +719,90 @@ export default function Visualizer() {
 
               <span className="w-px h-4 bg-black/[0.08] dark:bg-white/[0.1]" />
 
+              {isLeastConnections ? (
+                <button
+                  type="button"
+                  disabled={Boolean(activeTask && activeTask !== 'burst')}
+                  onClick={handleBurst}
+                  title={
+                    activeTask === 'burst'
+                      ? 'Stop active burst'
+                      : `Send Burst of ${parsedCount} requests (Least Connections uses Burst mode)`
+                  }
+                  className={`inline-flex items-center gap-1.5 h-full px-3 text-[11px] sm:text-xs font-semibold text-white transition-colors cursor-pointer disabled:opacity-45 whitespace-nowrap ${
+                    activeTask === 'burst'
+                      ? 'bg-rose-600 hover:bg-rose-700 active:bg-rose-800'
+                      : 'bg-[#007AFF] hover:bg-[#0071E3] active:bg-[#0062C4]'
+                  }`}
+                >
+                  {activeTask === 'burst' ? (
+                    <>
+                      <Stop size={12} weight="Filled" />
+                      <span>Stop</span>
+                    </>
+                  ) : (
+                    <>
+                      <Flash size={13} weight="Filled" />
+                      <span>Burst</span>
+                    </>
+                  )}
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  disabled={Boolean(activeTask && activeTask !== 'stream')}
+                  onClick={handleToggleStream}
+                  title={`Stream ${parsedCount} requests @ ${parsedRate} req/s`}
+                  className={`inline-flex items-center gap-1.5 h-full px-3 text-[11px] sm:text-xs font-medium transition-colors cursor-pointer disabled:opacity-45 whitespace-nowrap ${
+                    activeTask === 'stream'
+                      ? 'bg-rose-600 hover:bg-rose-700 text-white font-semibold'
+                      : 'hover:bg-black/[0.04] dark:hover:bg-white/[0.06] text-charcoal-900 dark:text-cream-100'
+                  }`}
+                >
+                  {activeTask === 'stream' ? (
+                    <>
+                      <Stop size={12} weight="Filled" />
+                      <span>Stop</span>
+                    </>
+                  ) : (
+                    <>
+                      <Play size={12} />
+                      <span>Stream</span>
+                      <span className="font-mono text-[10px] text-neutral-400 dark:text-neutral-500">
+                        {parsedRate}/s
+                      </span>
+                    </>
+                  )}
+                </button>
+              )}
+            </div>
+
+            {/* Standalone Burst / In-place Stop Button (hidden in Least Connections where capsule converts to Burst) */}
+            {!isLeastConnections && (
               <button
                 type="button"
-                disabled={Boolean(activeTask && activeTask !== 'stream')}
-                onClick={handleToggleStream}
-                title={`Stream ${parsedCount} requests @ ${parsedRate} req/s`}
-                className={`inline-flex items-center gap-1.5 h-full px-3 text-[11px] sm:text-xs font-medium transition-colors cursor-pointer disabled:opacity-45 whitespace-nowrap ${
-                  activeTask === 'stream'
-                    ? 'bg-rose-600 hover:bg-rose-700 text-white font-semibold'
-                    : 'hover:bg-black/[0.04] dark:hover:bg-white/[0.06] text-charcoal-900 dark:text-cream-100'
+                disabled={Boolean(activeTask && activeTask !== 'burst')}
+                onClick={handleBurst}
+                title={activeTask === 'burst' ? 'Stop active burst' : `Send Burst of ${parsedCount} requests`}
+                className={`inline-flex items-center gap-1.5 h-8 px-3 rounded-xl text-white text-[11px] sm:text-xs font-semibold shadow-2xs transition-all cursor-pointer active:scale-[0.98] disabled:opacity-45 whitespace-nowrap ${
+                  activeTask === 'burst'
+                    ? 'bg-rose-600 hover:bg-rose-700 active:bg-rose-800'
+                    : 'bg-[#007AFF] hover:bg-[#0071E3] active:bg-[#0062C4]'
                 }`}
               >
-                {activeTask === 'stream' ? (
+                {activeTask === 'burst' ? (
                   <>
                     <Stop size={12} weight="Filled" />
                     <span>Stop</span>
                   </>
                 ) : (
                   <>
-                    <Play size={12} />
-                    <span>Stream</span>
-                    <span className="font-mono text-[10px] text-neutral-400 dark:text-neutral-500">
-                      {parsedRate}/s
-                    </span>
+                    <Flash size={13} weight="Filled" />
+                    <span>Burst</span>
                   </>
                 )}
               </button>
-            </div>
-
-            {/* Standalone Burst / In-place Stop Button */}
-            <button
-              type="button"
-              disabled={Boolean(activeTask && activeTask !== 'burst')}
-              onClick={handleBurst}
-              title={activeTask === 'burst' ? 'Stop active burst' : `Send Burst of ${parsedCount} requests`}
-              className={`inline-flex items-center gap-1.5 h-8 px-3 rounded-xl text-white text-[11px] sm:text-xs font-semibold shadow-2xs transition-all cursor-pointer active:scale-[0.98] disabled:opacity-45 whitespace-nowrap ${
-                activeTask === 'burst'
-                  ? 'bg-rose-600 hover:bg-rose-700 active:bg-rose-800'
-                  : 'bg-[#007AFF] hover:bg-[#0071E3] active:bg-[#0062C4]'
-              }`}
-            >
-              {activeTask === 'burst' ? (
-                <>
-                  <Stop size={12} weight="Filled" />
-                  <span>Stop</span>
-                </>
-              ) : (
-                <>
-                  <Flash size={13} weight="Filled" />
-                  <span>Burst</span>
-                </>
-              )}
-            </button>
+            )}
 
             {/* Single Request */}
             <button
@@ -770,7 +819,7 @@ export default function Visualizer() {
 
           {/* Right: Scenarios Dropdown + Restore + Parameters/Gateway + Console */}
           <div className="flex flex-wrap items-center gap-1.5 xl:ml-auto">
-            {clusterMode === 'live' && (
+            {!(clusterMode === 'dummy' && hardMode) && (
               <>
                 {/* Smooth Scenarios Popover Menu */}
                 <div ref={scenariosRef} className="relative">
@@ -876,9 +925,9 @@ export default function Visualizer() {
                                 startTask('overload', (signal) =>
                                   runOverloadCrashTest({
                                     url: gatewayUrlState,
-                                    count: Math.max(30, parsedCount),
-                                    concurrency: Math.max(parsedConcurrency, 35),
-                                    delay: Math.max(parsedDelay, 1.5),
+                                    count: 30,
+                                    concurrency: Math.min(20, Math.max(parsedConcurrency, 12)),
+                                    delay: Math.max(parsedDelay, 1.1),
                                     signal,
                                     onLog: appendLog,
                                     onProgress: queueProgress,
@@ -895,8 +944,7 @@ export default function Visualizer() {
                                 startTask('no-lb', (signal) =>
                                   runNoLbCrashTest({
                                     targetServer: noLbTarget === 'random' ? null : noLbTarget,
-                                    count: Math.max(25, parsedCount),
-                                    concurrency: Math.max(parsedConcurrency, 20),
+                                    count: 26,
                                     signal,
                                     onLog: appendLog,
                                     onProgress: queueProgress,
@@ -913,28 +961,7 @@ export default function Visualizer() {
                                 startTask('with-lb', (signal) =>
                                   runWithLbSurvivalTest({
                                     url: gatewayUrlState,
-                                    count: Math.max(25, parsedCount),
-                                    concurrency: Math.max(parsedConcurrency, 20),
-                                    signal,
-                                    onLog: appendLog,
-                                    onProgress: queueProgress,
-                                  })
-                                ),
-                            },
-                            {
-                              id: 'stress',
-                              label: `Stress Test (${parsedCount})`,
-                              desc: `High-concurrency wave (${parsedConcurrency} workers)`,
-                              icon: Activity,
-                              dot: 'bg-blue-500',
-                              run: () =>
-                                startTask('stress', (signal) =>
-                                  runStressTest({
-                                    url: gatewayUrlState,
-                                    count: parsedCount,
-                                    concurrency: parsedConcurrency,
-                                    delay: parsedDelay,
-                                    label: 'STRESS TEST',
+                                    count: 30,
                                     signal,
                                     onLog: appendLog,
                                     onProgress: queueProgress,

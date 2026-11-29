@@ -21,11 +21,11 @@ import {
 const TOC_ITEMS = [
   { id: 'overview', label: 'Overview', depth: 0 },
   { id: 'topology', label: 'Cluster Topology', depth: 0 },
-  { id: 'azure-nodes', label: 'Node Inventory', depth: 1 },
+  { id: 'azure-nodes', label: '5-VM Inventory', depth: 1 },
   { id: 'algorithms', label: 'Routing Algorithms', depth: 0 },
   { id: 'failover', label: 'Health Checks & Failover', depth: 0 },
   { id: 'api', label: 'Gateway API', depth: 0 },
-  { id: 'setup', label: 'Local Setup & Env', depth: 0 },
+  { id: 'setup', label: 'Local Setup & Gateway', depth: 0 },
   { id: 'env-vars', label: 'Environment Variables', depth: 1 },
   { id: 'repo-docs', label: 'Repository Guides', depth: 1 },
   { id: 'stack', label: 'Tech Stack', depth: 0 },
@@ -34,55 +34,76 @@ const TOC_ITEMS = [
 
 const AZURE_NODES = [
   {
+    id: 'deploy-vm',
+    name: 'Deploy VM (deploy)',
+    role: 'Coolify v4.7.9 + Traefik (:80) + Nginx Alpine',
+    publicEndpoint: '40.81.232.231',
+    privateIp: '—',
+    serviceUnit: 'Coolify / Docker (bifrostt.duckdns.org)',
+    proxyPath: 'http://bifrostt.duckdns.org',
+  },
+  {
     id: 'lb-vm',
-    name: 'LB-VM Gateway',
-    role: 'Flask L7 Reverse Proxy & Health Probe',
+    name: 'LB-VM Gateway (lb-vm)',
+    role: 'Flask L7 Load Balancer & SSE Gateway',
     publicEndpoint: '20.244.34.101:5000',
     privateIp: '172.16.0.4',
+    serviceUnit: 'loadflow-lb.service',
     proxyPath: '/lb-api',
   },
   {
     id: 'server-1',
     name: 'Server A (server-1)',
-    role: 'Ubuntu Flask Worker',
+    role: 'Ubuntu Flask Backend Worker',
     publicEndpoint: '52.172.229.225:5001',
     privateIp: '10.0.1.10',
+    serviceUnit: 'loadflow-backend.service',
     proxyPath: '/vm-api/server-1',
   },
   {
     id: 'server-2',
     name: 'Server B (server-2)',
-    role: 'Ubuntu Flask Worker',
+    role: 'Ubuntu Flask Backend Worker',
     publicEndpoint: '20.193.245.71:5001',
     privateIp: '10.0.1.11',
+    serviceUnit: 'loadflow-backend.service',
     proxyPath: '/vm-api/server-2',
   },
   {
     id: 'server-3',
     name: 'Server C (server-3)',
-    role: 'Ubuntu Flask Worker',
+    role: 'Ubuntu Flask Backend Worker',
     publicEndpoint: '52.172.255.132:5001',
     privateIp: '10.0.1.12',
+    serviceUnit: 'loadflow-backend.service',
     proxyPath: '/vm-api/server-3',
   },
 ];
 
-const TOPOLOGY_ASCII = `Client / Browser / CLI
-        │  HTTP (20.244.34.101:5000 or /lb-api proxy)
-        ▼
-┌────────────────────────────────────────────────────────┐
-│  Azure LB-VM · Flask L7 Gateway (172.16.0.4:5000)      │
-│  Routing: round_robin | least_connections | ip_hash    │
-│  Probes : GET /health every 2.5s · Max conns: 12/node  │
-└───────┬───────────────────────┬────────────────────────┘
-        │                       │                       │
-        ▼                       ▼                       ▼
-┌───────────────┐       ┌───────────────┐       ┌───────────────┐
-│   Server A    │       │   Server B    │       │   Server C    │
-│ 52.172.229.225│       │ 20.193.245.71 │       │ 52.172.255.132│
-│   10.0.1.10   │       │   10.0.1.11   │       │   10.0.1.12   │
-│   Port 5001   │       │   Port 5001   │       │   Port 5001   │
-└───────────────┘       └───────────────┘       └───────────────┘`;
+const TOPOLOGY_ASCII = `                    [ User Browser / Mobile / CLI ]
+                                   │
+          ┌────────────────────────┴────────────────────────┐
+          │ Static Frontend (HTML/JS/CSS)                   │ API & SSE Traffic
+          ▼                                                 ▼
+┌────────────────────────────────────┐    ┌────────────────────────────────────────┐
+│ Azure Deploy VM (40.81.232.231)    │    │ Azure LB-VM (20.244.34.101:5000)       │
+│ - Coolify v4.7.9 (:8000)           │    │ - Flask L7 Load Balancer               │
+│ - Traefik Reverse Proxy (:80)      │    │ - Priv IP: 172.16.0.4 (Central India)  │
+│ - Nginx Alpine Container           │    │ - Algos: Round Robin, Least Conn       │
+│ - Domain: http://bifrostt.duckdns.org   │ - SSE Stream (/api/stream)             │
+└────────────────────────────────────┘    │ - Health Checker (2.5s) / Rust Probe   │
+                                          └──────┬────────────┬────────────┬───────┘
+                                                 │            │            │
+                                    HTTP POST    │  HTTP POST │  HTTP POST │
+                                   /api/process  │/api/process│/api/process│
+                                                 ▼            ▼            ▼
+                                       ┌──────────────┐┌──────────────┐┌──────────────┐
+                                       │ Backend VM 1 ││ Backend VM 2 ││ Backend VM 3 │
+                                       │  (Server A)  ││  (Server B)  ││  (Server C)  │
+                                       │52.172.229.225││20.193.245.71 ││52.172.255.132│
+                                       │Priv:10.0.1.10││Priv:10.0.1.11││Priv:10.0.1.12│
+                                       │  Port: 5001  ││  Port: 5001  ││  Port: 5001  │
+                                       └──────────────┘└──────────────┘└──────────────┘`;
 
 const ALGORITHMS = [
   {
@@ -99,15 +120,7 @@ const ALGORITHMS = [
     complexity: 'O(N)',
     affinity: 'Dynamic',
     scope: 'Live LB + Studio',
-    behavior: 'Inspects active_connections across healthy servers and dispatches to the lightest node.',
-  },
-  {
-    key: 'ip_hash',
-    name: 'IP Hash',
-    complexity: 'O(1)',
-    affinity: 'Sticky IP',
-    scope: 'Live LB + Studio',
-    behavior: 'Hashes source client IP modulo healthy pool length so repeat clients hit the same VM.',
+    behavior: 'Atomically selects the healthy worker with fewest real-time active_connections (with round-robin tie-breaking) and decrements in a finally block.',
   },
   {
     key: 'weighted_round_robin',
@@ -130,27 +143,41 @@ const ALGORITHMS = [
 const API_ENDPOINTS = [
   { method: 'GET', path: '/health', desc: 'Gateway status, active algorithm, healthy/total counts, and VNet metadata.' },
   { method: 'GET', path: '/gateway-health', desc: 'Lightweight gateway health and pause state check.' },
-  { method: 'POST', path: '/api/request', desc: 'Routes a request to a healthy backend worker (/api/process alias). Accepts { clientIp, delay }.' },
-  { method: 'GET', path: '/api/servers', desc: 'Returns all registered backend VMs, health status, active connections, and latency stats.' },
+  { method: 'POST', path: '/api/request', desc: 'Routes a request to a healthy backend worker (/api/process, /api/data, /request aliases). Accepts { clientIp, delay }.' },
+  { method: 'GET', path: '/api/servers', desc: 'Lists all registered backend VMs, health status, active connections, and latency stats (POST registers new nodes).' },
+  { method: 'DELETE', path: '/api/servers/<id>', desc: 'Removes a registered backend server from the active pool.' },
   { method: 'POST', path: '/api/servers/<id>/toggle', desc: 'Drains or restores a specific backend worker node from the active pool.' },
   { method: 'POST', path: '/api/servers/recover', desc: 'Recovers all disabled or circuit-broken backend nodes back into rotation.' },
-  { method: 'POST', path: '/api/algorithm', desc: 'Switches active routing algorithm (round_robin, least_connections, ip_hash).' },
+  { method: 'POST', path: '/api/algorithm', desc: 'Gets or switches the active routing algorithm (round_robin, least_connections).' },
   { method: 'POST', path: '/api/lb/toggle', desc: 'Pauses or resumes request routing on the gateway (returns 503 while paused).' },
-  { method: 'GET', path: '/api/stats', desc: 'Cluster-wide totals: requests, successes, failures, average latency, and lb_paused.' },
+  { method: 'GET', path: '/api/stats', desc: 'Cluster-wide totals (/api/metrics alias): requests, successes, failures, average latency, and lb_paused.' },
   { method: 'GET', path: '/api/logs?limit=100', desc: 'Recent request dispatch log entries (ring buffer capped at 500 records).' },
   { method: 'GET', path: '/api/stream', desc: 'Server-Sent Events (SSE) stream emitting request, server_update, algorithm, and lb_toggle events.' },
+  { method: 'GET', path: '/cluster-status', desc: 'Combined snapshot returning { servers, stats } for gateway inspection.' },
 ];
 
 const ENV_VARS = [
-  { scope: 'Frontend (.env)', name: 'VITE_API_BASE_URL', defaultVal: 'http://20.244.34.101:5000', desc: 'Target Load Balancer gateway URL for local browser sessions.' },
-  { scope: 'Frontend (.env)', name: 'VITE_CLUSTER_MODE', defaultVal: 'live', desc: 'Default mode on load: live (Azure VMs) or dummy (client-side simulation).' },
-  { scope: 'Load Balancer', name: 'BACKEND_SERVERS', defaultVal: 'server-1=...,server-2=...,server-3=...', desc: 'Comma-separated worker ID and base URL pairs.' },
+  { scope: 'Frontend (.env)', name: 'VITE_API_BASE_URL', defaultVal: 'http://20.244.34.101:5000', desc: 'Target Load Balancer gateway URL (direct HTTP on localhost / Coolify, or /lb-api proxy on HTTPS).' },
+  { scope: 'Frontend (.env)', name: 'VITE_CLUSTER_MODE', defaultVal: 'live', desc: 'Default cluster mode on load: live (Azure VMs) or dummy (in-browser simulation).' },
+  { scope: 'Load Balancer', name: 'LB_HOST / LB_PORT', defaultVal: '0.0.0.0 : 5000', desc: 'Network bind interface and HTTP/SSE listening port for the Flask L7 gateway.' },
+  { scope: 'Load Balancer', name: 'GATEWAY_PUBLIC_IP', defaultVal: '20.244.34.101:5000', desc: 'Public endpoint reported by /health, /gateway-health, and /api/stats.' },
+  { scope: 'Load Balancer', name: 'GATEWAY_PRIVATE_IP', defaultVal: '172.16.0.4', desc: 'Azure VNet private IP (vnet-centralindia-2) reported in gateway metadata.' },
+  { scope: 'Load Balancer', name: 'BACKEND_SERVERS', defaultVal: 'server-1=...,server-2=...,server-3=...', desc: 'Comma-separated worker ID=URL pairs for the backend pool.' },
   { scope: 'Load Balancer', name: 'HEALTH_CHECK_INTERVAL', defaultVal: '2.5', desc: 'Seconds between background GET /health probes across workers.' },
-  { scope: 'Load Balancer', name: 'REQUEST_TIMEOUT', defaultVal: '4.0', desc: 'Upstream HTTP timeout (seconds) before marking a worker timed out.' },
-  { scope: 'Load Balancer', name: 'OVERLOAD_MAX_CONNS', defaultVal: '12', desc: 'Active socket threshold that trips the 20s circuit breaker cooldown.' },
+  { scope: 'Load Balancer', name: 'REQUEST_TIMEOUT', defaultVal: '4.0', desc: 'Upstream POST /api/process timeout (seconds) before marking a worker timed out.' },
+  { scope: 'Load Balancer', name: 'OVERLOAD_MAX_CONNS', defaultVal: '12', desc: 'Active socket threshold that trips the circuit breaker when another healthy node exists.' },
+  { scope: 'Load Balancer', name: 'OVERLOAD_COOLDOWN_SEC', defaultVal: '20.0', desc: 'Cooldown duration (seconds) after a circuit-breaker or request-timeout crash.' },
+  { scope: 'Load Balancer', name: 'BIFROST_USE_RUST_PROBE', defaultVal: '1', desc: 'Uses compiled Rust bifrost-probe binary for concurrent health checks when present.' },
+  { scope: 'Worker VM', name: 'SERVER_ID / PORT', defaultVal: 'server-1 : 5001', desc: 'Worker identifier and Flask listening port on Backend VMs 1–3.' },
 ];
 
 const REPO_DOCS = [
+  {
+    file: 'docs/PROJECT_DOCUMENTATION.md',
+    title: 'Complete System & Deployment Reference',
+    desc: 'Full 5-VM Azure inventory, Coolify + Traefik + DuckDNS setup, gateway routing, and API specs.',
+    href: 'https://github.com/AbhishekS04/CloudComputingProject/blob/main/docs/PROJECT_DOCUMENTATION.md',
+  },
   {
     file: 'docs/azure-cluster-guide.md',
     title: 'Azure Multi-VM Cluster & Developer Guide',
@@ -160,13 +187,13 @@ const REPO_DOCS = [
   {
     file: 'docs/azure-backend-integration.md',
     title: 'Azure Backend Integration Guide',
-    desc: 'NGINX/Flask reverse proxy setup, telemetry headers, CORS configuration, and worker service setup.',
+    desc: 'Reverse proxy setup, telemetry headers, CORS configuration, and systemd worker service setup.',
     href: 'https://github.com/AbhishekS04/CloudComputingProject/blob/main/docs/azure-backend-integration.md',
   },
   {
     file: 'docs/demo-commands.md',
     title: 'Cluster Commands & Demo Playbook',
-    desc: 'CLI stress testing, overload failover, and manual Azure VM shutdown verification steps.',
+    desc: 'Stress testing, overload failover, and manual Azure VM shutdown verification steps.',
     href: 'https://github.com/AbhishekS04/CloudComputingProject/blob/main/docs/demo-commands.md',
   },
 ];
@@ -175,58 +202,75 @@ const TECH_STACK = [
   {
     group: 'Frontend & State',
     items: [
-      ['React 18.3 + Vite 8.4', 'SPA build, dev proxy, and route code-splitting'],
-      ['Tailwind CSS 3.4', 'Design tokens, dark mode, and responsive layout'],
-      ['Zustand 5.0', 'Shared cluster, server fleet, and log store'],
-      ['React Router 6.28', 'Client-side routing with Barba transitions'],
+      ['React 18.3 + Vite 8.4', 'SPA build, /lb-api & /vm-api dev proxies, and route code-splitting'],
+      ['Tailwind CSS 3.4', 'Design tokens, dark mode transitions, and responsive layout'],
+      ['Zustand 5.0', 'Cluster fleet, telemetry metrics, and persistent traffic runner stores'],
+      ['React Router 6.28 + Barba.js', 'Client-side routing and smooth page transitions'],
     ],
   },
   {
-    group: 'Visualization & Charts',
+    group: '3D, Motion & Telemetry UI',
     items: [
-      ['Three.js + R3F / Drei', 'Isometric 3D topology scene in Studio'],
-      ['Custom SVG Topology', '2D packet routing view in Studio'],
-      ['Recharts + Custom Arc', 'Throughput, latency ridgeline, and heatmap plots'],
-      ['Motion + Lenis', 'UI transitions and smooth scrolling'],
+      ['Three.js 0.169 + R3F / Drei', 'Isometric 3D topology scene with live packet beams in Studio'],
+      ['Custom SVG 2D Topology', 'Interactive 2D routing schematic with Hard Mode CLI terminal'],
+      ['Recharts 2.13 + Custom Charts', 'Throughput, latency ridgeline, diurnal clock, and heatmap plots'],
+      ['Motion / Framer + Lenis + Reicon', 'Spring UI transitions, smooth scrolling, and duotone iconography'],
     ],
   },
   {
-    group: 'Backend & Deployment',
+    group: 'Backend, Probe & Cloud Infra',
     items: [
-      ['Python Flask', 'L7 load balancer gateway and worker microservices'],
-      ['Azure Central India', '4 Ubuntu VMs on internal subnet (10.0.1.0/24 / 172.16.0.4)'],
-      ['Vercel Serverless Proxy', 'api/proxy.js (/lb-api, /vm-api) for HTTPS-to-HTTP calls'],
-      ['GitHub Actions', 'Separate Frontend CI and Backend CI pipelines'],
+      ['Python Flask 3.1 + flask-cors + requests', 'Threaded L7 gateway (lb-vm) and 3 worker microservices (:5001)'],
+      ['Rust bifrost-probe (Edition 2021)', 'Zero-dependency concurrent TcpStream health probe binary'],
+      ['Azure Central India (5 VMs) + systemd', 'Persistent loadflow-lb & loadflow-backend services on vnet-centralindia-2'],
+      ['Coolify v4.7.9 + Traefik + DuckDNS', 'Dockerized nginx:alpine frontend at http://bifrostt.duckdns.org (+ GitHub Actions CI)'],
     ],
   },
 ];
 
-const CONTRIBUTORS = [
+const TEAM_MEMBERS = [
   {
-    name: 'Abhishek',
-    handle: '@AbhishekS04',
-    commits: '16 commits',
-    role: 'Frontend Architecture · Studio & Monitoring · Deployment',
-    contributions: [
-      'Built the Studio 3D/2D visualizer interface, traffic dispatcher, and Monitoring dashboard pages.',
-      'Implemented the Vercel HTTPS-to-HTTP reverse proxy (/api/proxy.js) and Vite dev bridge for mixed-content free live telemetry.',
-      'Configured frontend build optimization, CI workflow, and repository structure.',
-    ],
+    name: 'Abhishek Singh',
+    role: 'Frontend Architecture, 3D/2D Studio & Deployment',
+    status: 'active',
     githubUrl: 'https://github.com/AbhishekS04',
-    commitsUrl: 'https://github.com/AbhishekS04/CloudComputingProject/commits?author=AbhishekS04',
+    avatarUrl: 'https://github.com/AbhishekS04.png?size=128',
+  },
+  {
+    name: 'Sayan Mukherjee',
+    role: 'Core Backend Engineering, Flask Gateway & Infrastructure',
+    status: 'active',
+    githubUrl: 'https://github.com/Sani05M',
+    avatarUrl: 'https://github.com/Sani05M.png?size=128',
   },
   {
     name: 'Shyamsundar Barman',
-    handle: 'Backend & Azure Cluster Lead',
-    commits: '8 commits',
-    role: 'Flask L7 Gateway · Worker Services · Azure Infrastructure',
-    contributions: [
-      'Engineered the Flask L7 load balancer (backend/load-balancer) with Round Robin, Least Connections, and IP Hash routing.',
-      'Built the Ubuntu Flask backend worker service (backend/backend-server), background health checker, and unit tests.',
-      'Provisioned the 4-VM Microsoft Azure Central India cluster and wired live backend endpoints.',
-    ],
-    githubUrl: 'https://github.com/AbhishekS04/CloudComputingProject/graphs/contributors',
-    commitsUrl: 'https://github.com/AbhishekS04/CloudComputingProject/commits?author=Shyamsundar%20Barman',
+    role: 'Load Balancing Algorithms & Core Routing Logic',
+    status: 'active',
+    githubUrl: 'https://github.com/shyamsundarbarman05',
+    avatarUrl: 'https://github.com/shyamsundarbarman05.png?size=128',
+  },
+  {
+    name: 'Samriddhi Sinha',
+    role: 'UI Support & Visual Design Assistance',
+    status: 'active',
+  },
+  {
+    name: 'Snehasish Mondal',
+    role: 'Backend Support & Service Assistance',
+    status: 'active',
+    githubUrl: 'https://github.com/Snehasish321',
+    avatarUrl: 'https://github.com/Snehasish321.png?size=128',
+  },
+  {
+    name: 'Suvasree Sarkar',
+    role: 'N/A',
+    status: 'na',
+  },
+  {
+    name: 'Shreyali Guha',
+    role: 'N/A',
+    status: 'na',
   },
 ];
 
@@ -235,7 +279,42 @@ const CONTRIBUTORS = [
 const METHOD_STYLES = {
   GET: 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border-emerald-500/20',
   POST: 'bg-blue-500/10 text-blue-700 dark:text-blue-300 border-blue-500/20',
+  DELETE: 'bg-rose-500/10 text-rose-700 dark:text-rose-300 border-rose-500/20',
 };
+
+function TeamAvatar({ member }) {
+  const [imgFailed, setImgFailed] = useState(false);
+  const isNa = member.status === 'na';
+  const initials = member.name
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((part) => part[0]?.toUpperCase() || '')
+    .join('');
+
+  if (member.avatarUrl && !imgFailed) {
+    return (
+      <img
+        src={member.avatarUrl}
+        alt={`${member.name} GitHub avatar`}
+        loading="lazy"
+        onError={() => setImgFailed(true)}
+        className="w-9 h-9 rounded-lg object-cover shrink-0 border border-black/[0.08] dark:border-white/[0.12] bg-black/[0.04] dark:bg-white/[0.06]"
+      />
+    );
+  }
+
+  return (
+    <div
+      className={`w-9 h-9 rounded-lg flex items-center justify-center font-mono text-[11px] font-bold shrink-0 ${
+        isNa
+          ? 'bg-black/[0.04] dark:bg-white/[0.05] text-neutral-400 dark:text-neutral-500'
+          : 'bg-blue-500/10 dark:bg-blue-400/15 text-blue-700 dark:text-blue-300 border border-blue-500/20'
+      }`}
+    >
+      {initials}
+    </div>
+  );
+}
 
 function CopyButton({ value, label = 'Copy', darkSurface = false }) {
   const [copied, setCopied] = useState(false);
@@ -301,14 +380,24 @@ function DocSection({ id, index, title, subtitle, children }) {
 /* ─────────────────────────── Page ─────────────────────────── */
 
 export default function AboutPage() {
-  const startCommands = `# 1. Start the Python Load Balancer Gateway (port 5000)
-python backend/load-balancer/app.py
-
-# 2. Start the Frontend Development Server (port 5173)
-npm install
+  const startCommands = `# 1. Install & run the Frontend Dev Server (port 5173 -> points to Azure LB or local LB)
+npm ci
 npm run dev
 
-# 3. Build Frontend for Production
+# 2. (Optional) Run the Python Flask L7 Load Balancer locally (port 5000)
+pip install -r backend/load-balancer/requirements.txt
+python backend/load-balancer/app.py
+
+# 3. (Optional) Run local Backend Worker Nodes (or point BACKEND_SERVERS to 3 local ports)
+pip install -r backend/backend-server/requirements.txt
+SERVER_ID=server-1 PORT=5001 python backend/backend-server/app.py
+SERVER_ID=server-2 PORT=5002 python backend/backend-server/app.py
+SERVER_ID=server-3 PORT=5003 python backend/backend-server/app.py
+
+# 4. (Optional) Compile the Rust Health Probe binary (bifrost-probe)
+cd backend/health-probe && cargo build --release
+
+# 5. Production Static Frontend Build (used by Coolify Railpack -> nginx:alpine /dist)
 npm run build`;
 
   return (
@@ -333,8 +422,12 @@ npm run build`;
               </h1>
               <p className="mt-3 max-w-3xl text-sm sm:text-[15px] leading-relaxed text-neutral-600 dark:text-neutral-300">
                 Technical reference for BIFROST — a Layer-7 HTTP load balancer written in Python Flask,
-                deployed across a 4-VM cluster on Microsoft Azure Central India, and paired with a React
-                telemetry interface.
+                deployed across a 5-VM infrastructure on Microsoft Azure Central India (1 Deploy VM,
+                1 Load Balancer VM, and 3 Backend Worker VMs) and served live at{' '}
+                <code className="font-mono text-[13px] px-1.5 py-0.5 rounded bg-black/[0.05] dark:bg-white/[0.08]">
+                  http://bifrostt.duckdns.org
+                </code>
+                .
               </p>
 
               <div className="mt-5 flex flex-wrap items-center gap-2.5">
@@ -377,22 +470,16 @@ npm run build`;
                 <div className="rounded-xl border border-black/[0.08] dark:border-white/[0.08] bg-white/80 dark:bg-white/[0.025] p-4">
                   <div className="flex items-center gap-2 text-xs font-mono font-semibold text-emerald-700 dark:text-emerald-400 mb-2">
                     <Server size={13} />
-                    <span>Azure Live Mode</span>
+                    <span>Azure Live Mode &amp; Gateway Routing</span>
                   </div>
                   <p className="text-xs sm:text-[13px] leading-relaxed text-neutral-600 dark:text-neutral-300">
-                    Requests dispatched from the UI or CLI are sent to the Flask L7 gateway at{' '}
-                    <code className="font-mono text-[11.5px] px-1 py-0.5 rounded bg-black/[0.05] dark:bg-white/[0.08]">
-                      20.244.34.101:5000
-                    </code>
-                    . On HTTPS deployments (Vercel), browser traffic is routed through same-origin{' '}
-                    <code className="font-mono text-[11.5px] px-1 py-0.5 rounded bg-black/[0.05] dark:bg-white/[0.08]">
-                      /lb-api/*
-                    </code>{' '}
-                    and{' '}
-                    <code className="font-mono text-[11.5px] px-1 py-0.5 rounded bg-black/[0.05] dark:bg-white/[0.08]">
-                      /vm-api/*
-                    </code>{' '}
-                    serverless rewrites to prevent browser mixed-content blocks.
+                    On HTTP origins (<code className="font-mono text-[11.5px] px-1 py-0.5 rounded bg-black/[0.05] dark:bg-white/[0.08]">http://bifrostt.duckdns.org</code> via Coolify + Traefik, or{' '}
+                    <code className="font-mono text-[11.5px] px-1 py-0.5 rounded bg-black/[0.05] dark:bg-white/[0.08]">localhost:5173</code>),{' '}
+                    <code className="font-mono text-[11.5px] px-1 py-0.5 rounded bg-black/[0.05] dark:bg-white/[0.08]">gatewayConfig.js</code> connects directly to{' '}
+                    <code className="font-mono text-[11.5px] px-1 py-0.5 rounded bg-black/[0.05] dark:bg-white/[0.08]">20.244.34.101:5000</code> with live{' '}
+                    <code className="font-mono text-[11.5px] px-1 py-0.5 rounded bg-black/[0.05] dark:bg-white/[0.08]">/api/stream</code> SSE events and up to 60 concurrent workers. On HTTPS origins, requests fall back to same-origin{' '}
+                    <code className="font-mono text-[11.5px] px-1 py-0.5 rounded bg-black/[0.05] dark:bg-white/[0.08]">/lb-api/*</code> and{' '}
+                    <code className="font-mono text-[11.5px] px-1 py-0.5 rounded bg-black/[0.05] dark:bg-white/[0.08]">/vm-api/*</code> proxies to avoid mixed-content blocks.
                   </p>
                 </div>
 
@@ -406,8 +493,9 @@ npm run build`;
                     <code className="font-mono text-[11.5px] px-1 py-0.5 rounded bg-black/[0.05] dark:bg-white/[0.08]">
                       src/simulation/engine.js
                     </code>
-                    . Supports all five balancing algorithms, configurable server weights, simulated
-                    node crashes, and burst injection without opening external network sockets.
+                    . Supports Round Robin, Least Connections, Weighted Round Robin, and Random routing,
+                    plus Packet Tracer Hard Mode CLI, simulated node crashes, and burst injection without
+                    opening external network sockets.
                   </p>
                 </div>
               </div>
@@ -417,8 +505,8 @@ npm run build`;
             <DocSection
               id="topology"
               index="02 · Infrastructure"
-              title="Azure Cluster Topology"
-              subtitle="Four Linux virtual machines deployed in Microsoft Azure Central India (vnet-centralindia-2)."
+              title="Azure 5-VM Cluster Topology"
+              subtitle="Five Linux virtual machines deployed in Microsoft Azure Central India (vnet-centralindia-2) running persistent systemd & Docker services."
             >
               <CodeBlock title="network-topology.txt" code={TOPOLOGY_ASCII} />
 
@@ -430,7 +518,7 @@ npm run build`;
                         <th className="py-2.5 px-4 font-medium">Node</th>
                         <th className="py-2.5 px-4 font-medium">Role</th>
                         <th className="py-2.5 px-4 font-medium">Private IP</th>
-                        <th className="py-2.5 px-4 font-medium">HTTPS Proxy</th>
+                        <th className="py-2.5 px-4 font-medium">Service / Route</th>
                         <th className="py-2.5 px-4 font-medium text-right">Public Endpoint</th>
                       </tr>
                     </thead>
@@ -446,8 +534,9 @@ npm run build`;
                           <td className="py-3 px-4 font-mono text-[12px] text-neutral-600 dark:text-neutral-400 whitespace-nowrap">
                             {node.privateIp}
                           </td>
-                          <td className="py-3 px-4 font-mono text-[12px] text-neutral-500 dark:text-neutral-400 whitespace-nowrap">
-                            {node.proxyPath}
+                          <td className="py-3 px-4 font-mono text-[11.5px] text-neutral-500 dark:text-neutral-400 whitespace-nowrap">
+                            <div>{node.serviceUnit}</div>
+                            <div className="text-[10.5px] text-neutral-400 dark:text-neutral-500">{node.proxyPath}</div>
                           </td>
                           <td className="py-3 px-4 text-right whitespace-nowrap">
                             <CopyButton value={node.publicEndpoint} label={node.publicEndpoint} />
@@ -520,13 +609,14 @@ npm run build`;
                   <li className="flex gap-3">
                     <span className="font-mono text-neutral-400 select-none">01</span>
                     <span>
-                      <strong className="text-neutral-950 dark:text-white font-semibold">Active Worker Probes:</strong>{' '}
-                      <code className="font-mono text-[12px]">HealthChecker</code> polls{' '}
+                      <strong className="text-neutral-950 dark:text-white font-semibold">Active Worker Probes &amp; Rust Prober:</strong>{' '}
+                      <code className="font-mono text-[12px]">HealthChecker</code> runs{' '}
+                      <code className="font-mono text-[12px]">bifrost-probe</code> (concurrent Rust{' '}
+                      <code className="font-mono text-[12px]">TcpStream</code> checks, falling back to Python{' '}
+                      <code className="font-mono text-[12px]">ThreadPoolExecutor</code>) against{' '}
                       <code className="font-mono text-[12px]">GET /health</code> on every enabled VM every{' '}
-                      <code className="font-mono text-[12px]">2.5s</code> (with a{' '}
-                      <code className="font-mono text-[12px]">2.0s</code> socket timeout). Unreachable VMs are evicted
-                      from the candidate pool and a <code className="font-mono text-[12px]">server_update</code> SSE
-                      event is broadcast.
+                      <code className="font-mono text-[12px]">2.5s</code>. Status transitions broadcast a{' '}
+                      <code className="font-mono text-[12px]">server_update</code> SSE event.
                     </span>
                   </li>
                   <li className="flex gap-3">
@@ -607,14 +697,35 @@ npm run build`;
               </div>
             </DocSection>
 
-            {/* 06. Local Setup & Docs */}
+            {/* 06. Local Setup, Gateway & Docs */}
             <DocSection
               id="setup"
-              index="06 · Setup &amp; Docs"
-              title="Local Setup &amp; Documentation"
-              subtitle="Commands, environment variables, and repository markdown guides."
+              index="06 · Setup &amp; Gateway"
+              title="Local Setup, Gateway &amp; Documentation"
+              subtitle="Local startup commands, gateway routing rules (Coolify HTTP vs HTTPS proxy), environment variables, and repository guides."
             >
               <CodeBlock title="quickstart.sh" code={startCommands} />
+
+              <div className="rounded-xl border border-black/[0.08] dark:border-white/[0.08] bg-white/80 dark:bg-white/[0.025] p-4 space-y-2 text-xs sm:text-[13px] leading-relaxed text-neutral-600 dark:text-neutral-300">
+                <div className="font-mono text-[11px] uppercase tracking-wider text-neutral-500 dark:text-neutral-400">
+                  Gateway &amp; Coolify Deployment Notes
+                </div>
+                <p>
+                  <strong className="text-neutral-900 dark:text-white">HTTP Production (Coolify + DuckDNS):</strong>{' '}
+                  The frontend is built via Railpack (<code className="font-mono text-[11.5px]">npm ci &amp;&amp; npm run build</code>) into an isolated{' '}
+                  <code className="font-mono text-[11.5px]">nginx:alpine</code> container on <code className="font-mono text-[11.5px]">40.81.232.231</code> behind Traefik (<code className="font-mono text-[11.5px]">:80</code>) at{' '}
+                  <code className="font-mono text-[11.5px]">http://bifrostt.duckdns.org</code> with HTTPS redirect disabled. This allows direct browser connections to{' '}
+                  <code className="font-mono text-[11.5px]">http://20.244.34.101:5000</code> and persistent <code className="font-mono text-[11.5px]">/api/stream</code> SSE updates without Mixed Content blocks.
+                </p>
+                <p>
+                  <strong className="text-neutral-900 dark:text-white">Local Development &amp; Custom Gateway:</strong>{' '}
+                  You can override the target gateway in the Studio Settings drawer (saved to{' '}
+                  <code className="font-mono text-[11.5px]">localStorage</code> key <code className="font-mono text-[11.5px]">bifrost-gateway-url</code>) or via{' '}
+                  <code className="font-mono text-[11.5px]">VITE_API_BASE_URL</code>. Backend VMs run persistently under{' '}
+                  <code className="font-mono text-[11.5px]">systemd</code> (<code className="font-mono text-[11.5px]">loadflow-lb.service</code> &amp; <code className="font-mono text-[11.5px]">loadflow-backend.service</code>) with NSG inbound ports{' '}
+                  <code className="font-mono text-[11.5px]">5000</code> (LB), <code className="font-mono text-[11.5px]">5001</code> (workers), and <code className="font-mono text-[11.5px]">80/8000</code> (Deploy VM).
+                </p>
+              </div>
 
               <div id="env-vars" className="scroll-mt-24 rounded-xl border border-black/[0.08] dark:border-white/[0.08] bg-white/80 dark:bg-white/[0.025] overflow-hidden">
                 <div className="px-4 py-2.5 border-b border-black/[0.07] dark:border-white/[0.08] bg-black/[0.02] dark:bg-white/[0.03] font-mono text-[11px] uppercase tracking-wider text-neutral-500 dark:text-neutral-400">
@@ -644,7 +755,7 @@ npm run build`;
                 </div>
               </div>
 
-              <div id="repo-docs" className="scroll-mt-24 grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div id="repo-docs" className="scroll-mt-24 grid grid-cols-1 sm:grid-cols-2 gap-3">
                 {REPO_DOCS.map((doc) => (
                   <a
                     key={doc.file}
@@ -708,70 +819,67 @@ npm run build`;
               </div>
             </DocSection>
 
-            {/* 08. Contributors */}
+            {/* 08. Team Members */}
             <DocSection
               id="contributors"
               index="08 · Team"
-              title="Contributors"
-              subtitle="Maintainers and commit authors of CloudComputingProject."
+              title="Project Team &amp; Contributors"
+              subtitle="Team members and responsibilities for CloudComputingProject."
             >
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                {CONTRIBUTORS.map((person) => (
-                  <div
-                    key={person.name}
-                    className="rounded-xl border border-black/[0.08] dark:border-white/[0.08] bg-white/80 dark:bg-white/[0.025] p-5 flex flex-col justify-between"
-                  >
-                    <div>
-                      <div className="flex items-start justify-between gap-3">
-                        <div>
-                          <h3 className="text-base font-semibold text-neutral-950 dark:text-white">
-                            {person.name}
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                {TEAM_MEMBERS.map((member) => {
+                  const isNa = member.status === 'na';
+                  const content = (
+                    <>
+                      <TeamAvatar member={member} />
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center justify-between gap-1.5">
+                          <h3 className="text-xs sm:text-[13px] font-semibold text-neutral-950 dark:text-white truncate">
+                            {member.name}
                           </h3>
-                          <p className="font-mono text-xs text-neutral-500 dark:text-neutral-400">
-                            {person.handle}
-                          </p>
+                          {member.githubUrl && (
+                            <ArrowUpRight
+                              size={12}
+                              className="shrink-0 text-neutral-400 group-hover:text-neutral-900 dark:group-hover:text-white transition-colors"
+                            />
+                          )}
                         </div>
-                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-black/[0.08] dark:border-white/[0.1] bg-black/[0.03] dark:bg-white/[0.05] font-mono text-[11px] text-neutral-600 dark:text-neutral-300 shrink-0">
-                          {person.commits}
-                        </span>
+                        <p
+                          className={`mt-0.5 text-[11.5px] leading-snug ${
+                            isNa
+                              ? 'font-mono text-neutral-400 dark:text-neutral-500'
+                              : 'text-neutral-600 dark:text-neutral-300'
+                          }`}
+                        >
+                          {member.role}
+                        </p>
                       </div>
+                    </>
+                  );
 
-                      <p className="mt-2.5 text-xs font-medium text-blue-700 dark:text-blue-400">
-                        {person.role}
-                      </p>
-
-                      <ul className="mt-3 space-y-1.5 text-xs leading-relaxed text-neutral-600 dark:text-neutral-300">
-                        {person.contributions.map((item) => (
-                          <li key={item} className="flex gap-2">
-                            <span className="text-neutral-400 select-none">•</span>
-                            <span>{item}</span>
-                          </li>
-                        ))}
-                      </ul>
-                    </div>
-
-                    <div className="mt-5 pt-3 border-t border-black/[0.06] dark:border-white/[0.08] flex flex-wrap items-center gap-4 text-xs font-mono">
+                  if (member.githubUrl) {
+                    return (
                       <a
-                        href={person.githubUrl}
+                        key={member.name}
+                        href={member.githubUrl}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1 text-neutral-600 hover:text-neutral-950 dark:text-neutral-400 dark:hover:text-white transition-colors"
+                        className="group rounded-xl border border-black/[0.08] dark:border-white/[0.08] bg-white/80 dark:bg-white/[0.025] hover:border-black/20 dark:hover:border-white/20 px-3.5 py-3 flex items-start gap-3 transition-colors"
                       >
-                        <span>GitHub Profile</span>
-                        <ArrowUpRight size={11} />
+                        {content}
                       </a>
-                      <a
-                        href={person.commitsUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1 text-neutral-600 hover:text-neutral-950 dark:text-neutral-400 dark:hover:text-white transition-colors"
-                      >
-                        <span>Commit History</span>
-                        <ArrowUpRight size={11} />
-                      </a>
+                    );
+                  }
+
+                  return (
+                    <div
+                      key={member.name}
+                      className="rounded-xl border border-black/[0.08] dark:border-white/[0.08] bg-white/80 dark:bg-white/[0.025] px-3.5 py-3 flex items-start gap-3"
+                    >
+                      {content}
                     </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
 
               <div className="rounded-xl border border-black/[0.08] dark:border-white/[0.08] bg-white/60 dark:bg-white/[0.02] px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs text-neutral-600 dark:text-neutral-400">

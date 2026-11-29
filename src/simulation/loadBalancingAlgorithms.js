@@ -1,5 +1,3 @@
-import { hashString } from '../utils/calculations';
-
 export const ALGORITHM_INFO = {
   ROUND_ROBIN: {
     id: 'ROUND_ROBIN',
@@ -40,16 +38,6 @@ export const ALGORITHM_INFO = {
     useCase: 'Heterogeneous server pools mixing high-spec bare metal machines with smaller cloud VMs.',
     pros: ['Optimally maximizes utilization of expensive high-tier nodes', 'Configurable capacity ratios', 'Deterministic'],
     cons: ['Static weights require manual tuning or auto-discovery', 'Still does not observe transient live spikes']
-  },
-  IP_HASH: {
-    id: 'IP_HASH',
-    name: 'IP Hash',
-    tagline: 'Deterministic client-affinity routing',
-    description: 'Computes a cryptographic or mathematical hash of the client IP address to determine the target backend server. Guarantees that requests from the same client IP consistently reach the same server.',
-    timeComplexity: 'O(1)',
-    useCase: 'Stateful sessions, localized in-memory caching, shopping carts without shared Redis layers.',
-    pros: ['Native sticky sessions without external session stores', 'Maximizes in-memory server cache hit rate', 'Zero cross-server chatter'],
-    cons: ['Uneven distribution if many users share NAT/Proxy IPs', 'Server addition/removal invalidates mappings (unless consistent hashing is used)']
   }
 };
 
@@ -90,9 +78,6 @@ class LoadBalancingAlgorithmManager {
 
       case 'WEIGHTED_ROUND_ROBIN':
         return this.weightedRoundRobin(availableServers);
-
-      case 'IP_HASH':
-        return this.ipHash(availableServers, clientIp);
 
       default:
         return this.roundRobin(availableServers);
@@ -160,12 +145,6 @@ class LoadBalancingAlgorithmManager {
     }
 
     return servers[0];
-  }
-
-  ipHash(servers, clientIp) {
-    const hash = hashString(clientIp || '127.0.0.1');
-    const index = hash % servers.length;
-    return servers[index];
   }
 }
 

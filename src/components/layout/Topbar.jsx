@@ -151,7 +151,7 @@ export default function Topbar() {
                   <li><strong>Inspector Panel</strong>: Click any server or the load balancer in the visualizer to inspect live metrics and toggle node status.</li>
                   <li><strong>Traffic Surge</strong> <Flash aria-hidden="true" size={13} className="inline text-amber-500" weight="Filled" />: Inject a spike of 20+ RPS to observe how backend servers absorb the load.</li>
                   <li><strong>Fault Injection</strong>: Disable or fail a server from the Inspector or Server Management page and watch the load balancer reroute traffic automatically without dropped packets.</li>
-                  <li><strong>Algorithms Sandbox</strong>: Switch between Round Robin, Least Connections, Random, Weighted Round Robin, and IP Hash to observe differing request distribution shapes.</li>
+                  <li><strong>Algorithms Sandbox</strong>: Switch between Round Robin, Least Connections, Random, and Weighted Round Robin to observe differing request distribution shapes.</li>
                 </ul>
               </section>
 

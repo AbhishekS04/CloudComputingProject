@@ -38,7 +38,6 @@ import {
   AlertTriangle,
   Refresh,
   Stop,
-  Activity,
   Flask,
   Globe,
   ChartBar,
@@ -70,12 +69,6 @@ const ALGORITHMS = [
     label: 'Least Conn',
     tag: 'Load-Aware',
     desc: 'Dispatches requests to the node with fewest active TCP sockets.',
-  },
-  {
-    id: 'IP HASH',
-    label: 'IP Hash',
-    tag: 'Deterministic',
-    desc: 'Hashes client IP addresses to pin repeated requests to designated nodes.',
   },
 ];
 
@@ -203,7 +196,6 @@ export default function StudioRightPanel() {
   const ALGO_MAP_TO_UI = {
     ROUND_ROBIN: 'ROUND ROBIN',
     LEAST_CONNECTIONS: 'LEAST CONN',
-    IP_HASH: 'IP HASH',
     RANDOM: 'ROUND ROBIN',
     WEIGHTED_ROUND_ROBIN: 'ROUND ROBIN',
   };
@@ -211,7 +203,6 @@ export default function StudioRightPanel() {
   const ALGO_MAP_TO_STORE = {
     'ROUND ROBIN': 'ROUND_ROBIN',
     'LEAST CONN': 'LEAST_CONNECTIONS',
-    'IP HASH': 'IP_HASH',
   };
 
   const servers = storeServers.map((s, idx) => ({
@@ -263,7 +254,15 @@ export default function StudioRightPanel() {
   };
 
   const handleSetRps = (rps) => setTargetRps(rps);
-  const handleSetAlgorithm = (algo) => setAlgorithm(ALGO_MAP_TO_STORE[algo] || algo);
+  const isLeastConnections = currentAlgo === 'LEAST CONN';
+
+  const handleSetAlgorithm = (algo) => {
+    const mapped = ALGO_MAP_TO_STORE[algo] || algo;
+    if (mapped === 'LEAST_CONNECTIONS' && activeTask === 'stream') {
+      stopActiveTask();
+    }
+    setAlgorithm(mapped);
+  };
   const handleTogglePause = () => toggleSimulation();
 
   const handleBurst = () => {
@@ -622,11 +621,15 @@ export default function StudioRightPanel() {
           </div>
 
           {/* Primary Dispatch Actions */}
-          <div className="grid grid-cols-3 gap-1.5">
+          <div className={`grid gap-1.5 ${isLeastConnections ? 'grid-cols-2' : 'grid-cols-3'}`}>
             <button
               type="button"
-              disabled={Boolean(activeTask)}
-              onClick={() =>
+              disabled={Boolean(activeTask && activeTask !== 'burst')}
+              onClick={() => {
+                if (activeTask === 'burst') {
+                  stopActiveTask();
+                  return;
+                }
                 startTask('burst', (signal) =>
                   runStressTest({
                     url: gatewayUrlState,
@@ -638,29 +641,39 @@ export default function StudioRightPanel() {
                     onLog: appendLog,
                     onProgress: setProgress,
                   })
-                )
+                );
+              }}
+              className={`h-8.5 px-2 rounded-xl disabled:opacity-45 text-white text-[11px] font-medium shadow-[0_1px_2px_rgba(0,122,255,0.25)] transition-all active:scale-[0.98] flex items-center justify-center gap-1 cursor-pointer ${
+                activeTask === 'burst'
+                  ? 'bg-rose-600 hover:bg-rose-700'
+                  : 'bg-[#007AFF] hover:bg-[#0071E3] active:bg-[#0062C4]'
+              }`}
+              title={
+                activeTask === 'burst'
+                  ? 'Stop active burst'
+                  : `Send ${parsedCount} burst requests to the remote Load Balancer`
               }
-              className="h-8.5 px-2 rounded-xl bg-[#007AFF] hover:bg-[#0071E3] active:bg-[#0062C4] disabled:opacity-45 text-white text-[11px] font-medium shadow-[0_1px_2px_rgba(0,122,255,0.25)] transition-all active:scale-[0.98] flex items-center justify-center gap-1 cursor-pointer"
-              title={`Send ${parsedCount} requests to the remote Load Balancer`}
             >
-              <Flash size={13} weight="Filled" />
-              <span className="truncate">Send {parsedCount}</span>
+              {activeTask === 'burst' ? <Stop size={13} weight="Filled" /> : <Flash size={13} weight="Filled" />}
+              <span className="truncate">{activeTask === 'burst' ? 'Stop' : `Burst ${parsedCount}`}</span>
             </button>
 
-            <button
-              type="button"
-              disabled={Boolean(activeTask && activeTask !== 'stream')}
-              onClick={handleToggleStream}
-              className={`h-8.5 px-2 rounded-xl text-[11px] font-medium border transition-all active:scale-[0.98] flex items-center justify-center gap-1 cursor-pointer disabled:opacity-45 ${
-                activeTask === 'stream'
-                  ? 'bg-rose-600 hover:bg-rose-700 text-white border-rose-500'
-                  : 'bg-white dark:bg-[#2C2C2E] hover:bg-neutral-50 dark:hover:bg-[#343436] text-neutral-800 dark:text-neutral-100 border-black/[0.08] dark:border-white/[0.1]'
-              }`}
-              title={`Stream ${parsedCount} HTTP requests @ ${parsedRate}/s`}
-            >
-              {activeTask === 'stream' ? <Stop size={13} weight="Filled" /> : <Play size={13} />}
-              <span>{activeTask === 'stream' ? 'Stop' : `Stream ${parsedRate}/s`}</span>
-            </button>
+            {!isLeastConnections && (
+              <button
+                type="button"
+                disabled={Boolean(activeTask && activeTask !== 'stream')}
+                onClick={handleToggleStream}
+                className={`h-8.5 px-2 rounded-xl text-[11px] font-medium border transition-all active:scale-[0.98] flex items-center justify-center gap-1 cursor-pointer disabled:opacity-45 ${
+                  activeTask === 'stream'
+                    ? 'bg-rose-600 hover:bg-rose-700 text-white border-rose-500'
+                    : 'bg-white dark:bg-[#2C2C2E] hover:bg-neutral-50 dark:hover:bg-[#343436] text-neutral-800 dark:text-neutral-100 border-black/[0.08] dark:border-white/[0.1]'
+                }`}
+                title={`Stream ${parsedCount} HTTP requests @ ${parsedRate}/s`}
+              >
+                {activeTask === 'stream' ? <Stop size={13} weight="Filled" /> : <Play size={13} />}
+                <span>{activeTask === 'stream' ? 'Stop' : `Stream ${parsedRate}/s`}</span>
+              </button>
+            )}
 
             <button
               type="button"
@@ -699,35 +712,12 @@ export default function StudioRightPanel() {
                 type="button"
                 disabled={Boolean(activeTask)}
                 onClick={() =>
-                  startTask('stress', (signal) =>
-                    runStressTest({
-                      url: gatewayUrlState,
-                      count: parsedCount,
-                      concurrency: parsedConcurrency,
-                      delay: parsedDelay,
-                      label: 'STRESS TEST',
-                      signal,
-                      onLog: appendLog,
-                      onProgress: setProgress,
-                    })
-                  )
-                }
-                className="h-8 px-2.5 rounded-xl bg-black/[0.035] hover:bg-black/[0.065] dark:bg-white/[0.05] dark:hover:bg-white/[0.09] disabled:opacity-45 border border-black/[0.05] dark:border-white/[0.08] text-[11px] font-medium text-neutral-800 dark:text-neutral-200 flex items-center gap-1.5 transition-all cursor-pointer"
-              >
-                <DuotoneIcon icon={Activity} size={13} className="text-blue-500" secondaryOpacity={0.25} />
-                <span className="truncate">Stress Test</span>
-              </button>
-
-              <button
-                type="button"
-                disabled={Boolean(activeTask)}
-                onClick={() =>
                   startTask('overload', (signal) =>
                     runOverloadCrashTest({
                       url: gatewayUrlState,
-                      count: Math.max(30, parsedCount),
-                      concurrency: Math.max(parsedConcurrency, 35),
-                      delay: Math.max(parsedDelay, 1.5),
+                      count: 30,
+                      concurrency: Math.min(20, Math.max(parsedConcurrency, 12)),
+                      delay: Math.max(parsedDelay, 1.1),
                       signal,
                       onLog: appendLog,
                       onProgress: setProgress,
@@ -747,8 +737,7 @@ export default function StudioRightPanel() {
                   startTask('no-lb', (signal) =>
                     runNoLbCrashTest({
                       targetServer: noLbTarget === 'random' ? null : noLbTarget,
-                      count: Math.max(25, parsedCount),
-                      concurrency: Math.max(parsedConcurrency, 20),
+                      count: 26,
                       signal,
                       onLog: appendLog,
                       onProgress: setProgress,
@@ -768,8 +757,7 @@ export default function StudioRightPanel() {
                   startTask('with-lb', (signal) =>
                     runWithLbSurvivalTest({
                       url: gatewayUrlState,
-                      count: Math.max(25, parsedCount),
-                      concurrency: Math.max(parsedConcurrency, 20),
+                      count: 30,
                       signal,
                       onLog: appendLog,
                       onProgress: setProgress,
@@ -813,7 +801,7 @@ export default function StudioRightPanel() {
                     })
                   )
                 }
-                className="h-8 px-2.5 rounded-xl bg-black/[0.035] hover:bg-black/[0.065] dark:bg-white/[0.05] dark:hover:bg-white/[0.09] disabled:opacity-45 border border-black/[0.05] dark:border-white/[0.08] text-[11px] font-medium text-neutral-800 dark:text-neutral-200 flex items-center gap-1.5 transition-all cursor-pointer"
+                className="col-span-2 h-8 px-2.5 rounded-xl bg-black/[0.035] hover:bg-black/[0.065] dark:bg-white/[0.05] dark:hover:bg-white/[0.09] disabled:opacity-45 border border-black/[0.05] dark:border-white/[0.08] text-[11px] font-medium text-neutral-800 dark:text-neutral-200 flex items-center justify-center gap-1.5 transition-all cursor-pointer"
               >
                 <DuotoneIcon icon={Server} size={13} className="text-sky-500" secondaryOpacity={0.25} />
                 <span className="truncate">Probe VMs</span>
@@ -888,7 +876,7 @@ export default function StudioRightPanel() {
             >
               {dispatchLogs.length === 0 ? (
                 <div className="h-full flex items-center justify-center text-center text-neutral-500 px-3">
-                  Enter how many requests above and click Send, Stream, Stress Test, or Probe VMs to dispatch live from the browser.
+                  Enter how many requests above and click Send, Stream, or Probe VMs to dispatch live from the browser.
                 </div>
               ) : (
                 dispatchLogs.map((entry) => (

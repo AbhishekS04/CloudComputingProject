@@ -9,7 +9,7 @@ const IS_LIVE_BACKEND = true;
 // =========================================================================
 // 1. CONSTANTS & PRESET DATA
 // =========================================================================
-const ALGORITHMS = ['ROUND ROBIN', 'LEAST CONN', 'IP HASH'];
+const ALGORITHMS = ['ROUND ROBIN', 'LEAST CONN'];
 const RPS_OPTIONS = [
   { value: 12, label: '12/s' },
   { value: 45, label: '45/s' },
@@ -277,8 +277,42 @@ const Visualizer2D = memo(function Visualizer2D({
   const isLbOffline = (IS_LIVE_BACKEND && storeClusterMode === 'live' && !storeLbOnline) || (inHardMode && !hardModePlugged.lb);
   const [servers, setServers] = useState(() => INITIAL_SERVERS);
 
+  const prevServerHealthRef = useRef({});
   useEffect(() => {
     if (!storeServers || storeServers.length === 0) return;
+    const prevMap = prevServerHealthRef.current;
+    const nextMap = {};
+    storeServers.forEach((s, idx) => {
+      const nextHealthy = s.status === 'healthy';
+      nextMap[s.id] = nextHealthy;
+      if (prevMap[s.id] !== undefined && prevMap[s.id] !== nextHealthy) {
+        const posSrv = layoutRef.current?.positionedServers?.[idx];
+        if (posSrv) {
+          spawnFloorWave(
+            posSrv.x,
+            posSrv.y,
+            posSrv.w,
+            posSrv.h,
+            13,
+            nextHealthy ? paletteRef.current.floorWaveOnline : paletteRef.current.floorWaveOffline
+          );
+          const lbl = nextHealthy
+            ? `${(s.name || posSrv.name).toUpperCase()} ONLINE`
+            : s.status === 'failed'
+            ? 'CRASHED • FAILOVER'
+            : 'FAILOVER • REROUTING';
+          spawnToast(
+            posSrv.x,
+            posSrv.y - posSrv.h / 2 - 22,
+            lbl,
+            nextHealthy ? paletteRef.current.toastOkBg : paletteRef.current.toastFailBg,
+            nextHealthy ? paletteRef.current.toastOkText : paletteRef.current.toastFailText
+          );
+        }
+      }
+    });
+    prevServerHealthRef.current = nextMap;
+
     setServers(
       storeServers.map((s, idx) => ({
         id: s.id,
@@ -310,7 +344,7 @@ const Visualizer2D = memo(function Visualizer2D({
 
   useEffect(() => {
     if (!IS_LIVE_BACKEND) return;
-    setAlgoIdx(storeAlgorithm === 'LEAST_CONNECTIONS' ? 1 : storeAlgorithm === 'IP_HASH' ? 2 : 0);
+    setAlgoIdx(storeAlgorithm === 'LEAST_CONNECTIONS' ? 1 : 0);
   }, [storeAlgorithm]);
 
   // Live HUD Metrics
@@ -359,6 +393,7 @@ const Visualizer2D = memo(function Visualizer2D({
       pktTargetSrv: new Int16Array(MAX_PACKETS),
       pktFlags: new Uint8Array(MAX_PACKETS),
       pktLatencyMs: new Float32Array(MAX_PACKETS),
+      pktToastText: new Array(MAX_PACKETS).fill(null),
       activeSlots: [],
       pktSlotPos: new Int16Array(MAX_PACKETS).fill(-1),
       liveQueue: [],
@@ -581,11 +616,18 @@ const Visualizer2D = memo(function Visualizer2D({
         if (portPt) {
           spawnRipple(portPt.x, portPt.y, rColor, nodeId === 'lb' ? 19 : 16);
         }
-        if (toastText && now - b.lastToast > 560) {
+        if (toastText && now - b.lastToast > 1050) {
+          const isErrToast = rColor === '#ef4444';
           const srv = layoutRef.current.positionedServers.find((s) => s.id === nodeId);
           if (srv) {
             b.lastToast = now;
-            spawnToast(srv.x, srv.y - srv.h / 2 - 22, toastText, paletteRef.current.toastOkBg, paletteRef.current.toastOkText);
+            spawnToast(
+              srv.x,
+              srv.y - srv.h / 2 - 22,
+              toastText,
+              isErrToast ? paletteRef.current.toastFailBg : paletteRef.current.toastOkBg,
+              isErrToast ? paletteRef.current.toastFailText : paletteRef.current.toastOkText
+            );
           }
         }
       }
@@ -594,7 +636,7 @@ const Visualizer2D = memo(function Visualizer2D({
   );
 
   const spawnPacket = useCallback(
-    (routeIdx, type = 0, dir = 1, speedMult = 1.0, originClientIdx = 0, ignoreHeadway = false, targetSrv = -1, flags = 0, latencyMs = 0) => {
+    (routeIdx, type = 0, dir = 1, speedMult = 1.0, originClientIdx = 0, ignoreHeadway = false, targetSrv = -1, flags = 0, latencyMs = 0, toastText = null) => {
       const eng = engineRef.current;
       const route = layoutRef.current.routeTables[routeIdx];
       if (!eng || !route) return false;
@@ -632,6 +674,7 @@ const Visualizer2D = memo(function Visualizer2D({
       eng.pktTargetSrv[slot] = targetSrv;
       eng.pktFlags[slot] = flags;
       eng.pktLatencyMs[slot] = latencyMs;
+      eng.pktToastText[slot] = toastText;
       eng.pktSpeed[slot] = (290 * speedMult) / Math.max(route.totalLen, 1);
 
       const nClients = layoutRef.current.positionedClients.length;
@@ -773,7 +816,7 @@ const Visualizer2D = memo(function Visualizer2D({
   };
 
   const handleCycleAlgo = () => {
-    const storeAlgos = ['ROUND_ROBIN', 'LEAST_CONNECTIONS', 'IP_HASH'];
+    const storeAlgos = ['ROUND_ROBIN', 'LEAST_CONNECTIONS'];
     const nextIdx = (algoIdx + 1) % ALGORITHMS.length;
     setAlgoIdx(nextIdx);
     useSimulationStore.getState().setAlgorithm(storeAlgos[nextIdx] || 'ROUND_ROBIN');
@@ -999,15 +1042,6 @@ const Visualizer2D = memo(function Visualizer2D({
     let rafId;
     let lastTime = performance.now();
 
-    const hashClientKey = (str) => {
-      let h = 2166136261;
-      for (let i = 0; i < str.length; i++) {
-        h ^= str.charCodeAt(i);
-        h = Math.imul(h, 16777619);
-      }
-      return h >>> 0;
-    };
-
     const getActiveServerInFlight = (srvIdx) => {
       const eng = engineRef.current;
       const sRoute = layoutRef.current.serverRoutes[srvIdx];
@@ -1049,11 +1083,6 @@ const Visualizer2D = memo(function Visualizer2D({
         eng.lcTieCursor += 1;
         eng.lcLastPicked[srvs[pick]?.id ?? pick] = eng.lcTieCursor;
         return pick;
-      }
-      if (algo === 'IP HASH') {
-        const cl = layoutRef.current.positionedClients[clientIdx];
-        const clientKey = cl?.ip || cl?.name || `client-${clientIdx}`;
-        return healthy[hashClientKey(clientKey) % healthy.length];
       }
       const pick = healthy[eng.rrCounter % healthy.length];
       eng.rrCounter++;
@@ -1183,7 +1212,7 @@ const Visualizer2D = memo(function Visualizer2D({
           el.setAttribute('opacity', ((1 - p) * 0.7).toFixed(2));
         }
 
-        // 2. Drain queued request animations (live SSE/HTTP events + user-triggered Stream/Burst/1-Req in Dummy mode)
+        // 2. Drain queued request animations (live SSE/HTTP events + user-triggered Stream/Burst/1-Req/Scenario events)
         const currentMode = useSimulationStore.getState().clusterMode;
         eng.spawnAcc = 0;
 
@@ -1193,6 +1222,15 @@ const Visualizer2D = memo(function Visualizer2D({
         const minGapSec = eng.liveQueue.length > 14 ? 0.065 : eng.liveQueue.length > 5 ? 0.095 : 0.12;
         let emitted = 0;
         while (eng.liveQueue.length > 0 && emitted < nClients && nClients > 0) {
+          const peekItem = eng.liveQueue[0];
+          if (peekItem.healthCheck && serverRoutes[peekItem.sIdx]) {
+            const hcItem = eng.liveQueue.shift();
+            const sR = serverRoutes[hcItem.sIdx].routeIdx;
+            const hcFlags = (!hcItem.isSuccess ? 2 : 0) | 4;
+            spawnPacket(sR, 2, 1, 1.05, 0, true, hcItem.sIdx, hcFlags, hcItem.latency || 8, hcItem.toastText || 'HEALTHY');
+            emitted++;
+            continue;
+          }
           let picked = -1;
           for (let scan = 0; scan < nClients; scan++) {
             const cand = (eng.clientCursor + scan) % nClients;
@@ -1218,7 +1256,18 @@ const Visualizer2D = memo(function Visualizer2D({
           const cr = clientRoutes[picked];
           const flags = (item.directNoLb ? 1 : 0) | (!item.isSuccess ? 2 : 0);
           const pType = !item.isSuccess ? 3 : 0;
-          spawnPacket(cr.routeIdx, pType, 1, 1.18, picked, false, item.sIdx, flags, item.latency || 0);
+          spawnPacket(
+            cr.routeIdx,
+            pType,
+            1,
+            1.18,
+            picked,
+            false,
+            item.sIdx,
+            flags,
+            item.latency || 0,
+            item.toastText || (item.failoverFrom ? 'FAILOVER OK' : null)
+          );
           eng.clientCooldowns[picked] = minGapSec;
           emitted++;
         }
@@ -1238,8 +1287,10 @@ const Visualizer2D = memo(function Visualizer2D({
             const tSrv = eng.pktTargetSrv[i];
             const flags = eng.pktFlags[i];
             const latMs = eng.pktLatencyMs[i];
+            const toastTxt = eng.pktToastText[i];
             const isDirect = (flags & 1) !== 0;
             const isErr = (flags & 2) !== 0 || eng.pktType[i] === 3;
+            const isHealthCheck = (flags & 4) !== 0;
             deactivateSlot(i);
 
             // A) Client -> LB Input Port
@@ -1250,11 +1301,11 @@ const Visualizer2D = memo(function Visualizer2D({
                 !useSimulationStore.getState().lbOnline;
 
               if (isDirect && tSrv >= 0 && serverRoutes[tSrv]) {
-                spawnPacket(serverRoutes[tSrv].routeIdx, isErr ? 3 : 0, 1, 1.2, originC, true, tSrv, flags, latMs);
+                spawnPacket(serverRoutes[tSrv].routeIdx, isErr ? 3 : 0, 1, 1.2, originC, false, tSrv, flags, latMs, toastTxt);
               } else if (lbOfflineNow) {
                 triggerNodeImpact('lb', route ? route.endPt : null, '#ef4444', '502 LB OFFLINE');
                 if (clientRoutes[originC]) {
-                  spawnPacket(clientRoutes[originC].routeIdx, 3, -1, 1.15, originC, true, tSrv, flags | 2, latMs);
+                  spawnPacket(clientRoutes[originC].routeIdx, 3, -1, 1.15, originC, true, tSrv, flags | 2, latMs, toastTxt);
                 }
               } else {
                 triggerNodeImpact('lb', route ? route.endPt : null, isErr ? '#ef4444' : paletteRef.current.rippleReq);
@@ -1280,9 +1331,9 @@ const Visualizer2D = memo(function Visualizer2D({
                   const lcSpeed = currentMode === 'dummy' && algoNow === 'LEAST CONN'
                     ? [1.08, 0.72, 1.28][targetSrvIdx % 3]
                     : 1.18;
-                  spawnPacket(sRouteObj.routeIdx, isErr ? 3 : 0, 1, lcSpeed, originC, true, targetSrvIdx, flags, latMs);
+                  spawnPacket(sRouteObj.routeIdx, isErr ? 3 : 0, 1, lcSpeed, originC, true, targetSrvIdx, flags, latMs, toastTxt);
                 } else if (clientRoutes[originC]) {
-                  spawnPacket(clientRoutes[originC].routeIdx, 3, -1, 1.15, originC, true, -1, flags | 2, latMs);
+                  spawnPacket(clientRoutes[originC].routeIdx, 3, -1, 1.15, originC, true, -1, flags | 2, latMs, toastTxt);
                 }
               }
             }
@@ -1290,28 +1341,41 @@ const Visualizer2D = memo(function Visualizer2D({
             else if (dir === 1 && rIdx >= nClients) {
               const srvIdx = rIdx - nClients;
               const srv = positionedServers[srvIdx];
-              if (srv && srv.healthy && !isErr) {
+              if (isHealthCheck && srv) {
+                const okHc = srv.healthy && !isErr;
+                triggerNodeImpact(
+                  srv.id,
+                  route ? route.endPt : null,
+                  okHc ? '#38bdf8' : '#ef4444',
+                  okHc ? (toastTxt || 'HEALTHY') : 'UNHEALTHY'
+                );
+                spawnPacket(rIdx, okHc ? 1 : 3, -1, 1.1, originC, true, srvIdx, flags, latMs, toastTxt);
+              } else if (srv && srv.healthy && !isErr) {
                 const msVal = Math.round(latMs || 0);
-                const label = msVal > 0 ? `${isDirect ? 'DIRECT 200' : '200 OK'} · ${msVal}ms` : '200 OK';
+                const label = toastTxt || (msVal > 0 ? `${isDirect ? 'DIRECT 200' : '200 OK'} · ${msVal}ms` : '200 OK');
                 triggerNodeImpact(srv.id, route ? route.endPt : null, paletteRef.current.rippleReq, label);
                 const algoNow = ALGORITHMS[stateRef.current.algoIdx];
                 const retSpeed = currentMode === 'dummy' && algoNow === 'LEAST CONN'
                   ? [1.08, 0.72, 1.28][srvIdx % 3]
                   : 1.18;
-                spawnPacket(rIdx, 1, -1, retSpeed, originC, true, srvIdx, flags, latMs);
+                spawnPacket(rIdx, 1, -1, retSpeed, originC, true, srvIdx, flags, latMs, toastTxt);
               } else if (srv) {
-                triggerNodeImpact(srv.id, route ? route.endPt : null, '#ef4444', '503 CRASHED');
-                spawnPacket(rIdx, 3, -1, 1.18, originC, true, srvIdx, flags | 2, latMs);
+                triggerNodeImpact(srv.id, route ? route.endPt : null, '#ef4444', toastTxt || '503 CRASHED');
+                spawnPacket(rIdx, 3, -1, 1.18, originC, true, srvIdx, flags | 2, latMs, toastTxt);
               }
             }
             // C) Backend Server -> LB Output Port
             else if (dir === -1 && rIdx >= nClients) {
               if (!isDirect) {
-                triggerNodeImpact('lb', route ? route.startPt : null, isErr ? '#ef4444' : paletteRef.current.rippleRes);
+                triggerNodeImpact('lb', route ? route.startPt : null, isHealthCheck ? '#38bdf8' : isErr ? '#ef4444' : paletteRef.current.rippleRes);
               }
-              const validClientIdx = originC < nClients ? originC : 0;
-              if (clientRoutes[validClientIdx]) {
-                spawnPacket(clientRoutes[validClientIdx].routeIdx, isErr ? 3 : 1, -1, 1.18, validClientIdx, true, tSrv, flags, latMs);
+              if (isHealthCheck) {
+                playDotOut(isErr);
+              } else {
+                const validClientIdx = originC < nClients ? originC : 0;
+                if (clientRoutes[validClientIdx]) {
+                  spawnPacket(clientRoutes[validClientIdx].routeIdx, isErr ? 3 : 1, -1, 1.18, validClientIdx, true, tSrv, flags, latMs, toastTxt);
+                }
               }
             }
             // D) LB -> Originating Client Port
@@ -1457,7 +1521,7 @@ const Visualizer2D = memo(function Visualizer2D({
     const onLbPacketEvent = (e) => {
       const eng = engineRef.current;
       if (!eng) return;
-      const { serverId, isSuccess, directNoLb, latency, fromTick } = e.detail || {};
+      const { serverId, isSuccess, directNoLb, healthCheck, failoverFrom, toastText, latency, fromTick } = e.detail || {};
       if (fromTick && useSimulationStore.getState().clusterMode === 'dummy') return;
       const srvs = stateRef.current.servers;
       if (!srvs || srvs.length === 0) return;
@@ -1471,13 +1535,16 @@ const Visualizer2D = memo(function Visualizer2D({
         (typeof serverId === 'string' && serverId.endsWith(String(idx + 1)))
       );
       const sIdx = targetIdx >= 0 ? targetIdx : (eng.rrCounter % srvs.length);
-      if (eng.liveQueue.length >= 12) {
+      if (eng.liveQueue.length >= 16) {
         eng.liveQueue.shift();
       }
       eng.liveQueue.push({
         sIdx,
         isSuccess: isSuccess !== false,
         directNoLb: Boolean(directNoLb),
+        healthCheck: Boolean(healthCheck),
+        failoverFrom: failoverFrom || null,
+        toastText: toastText || null,
         latency: latency || 0
       });
     };
