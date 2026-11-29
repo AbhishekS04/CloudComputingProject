@@ -918,14 +918,28 @@ class SimulationEngine {
     }
   }
 
-  dispatchSingleRequest({ fromTick = false } = {}) {
+  dispatchSingleRequest({ fromTick = false, targetServerId = null } = {}) {
     const store = useSimulationStore.getState();
     const mockReq = generateMockRequest();
-    const selectedServer = algorithmManager.selectServer(
-      store.algorithm,
-      store.servers,
-      mockReq.clientIp
-    );
+    let eligibleServers = store.servers;
+    if (store.hardMode && store.clusterMode === 'dummy') {
+      const lbReady = Boolean(store.hardModePlugged?.lb && store.hardModeWifi);
+      eligibleServers = lbReady
+        ? store.servers.filter(
+            (s) =>
+              Boolean(store.hardModePlugged?.[s.id]) &&
+              Boolean(store.hardModeConnected?.[s.id]) &&
+              s.status === 'healthy'
+          )
+        : [];
+    }
+    const selectedServer = targetServerId
+      ? eligibleServers.find((s) => s.id === targetServerId) || null
+      : algorithmManager.selectServer(
+          store.algorithm,
+          eligibleServers,
+          mockReq.clientIp
+        );
 
     const packetId = `pkt-${Date.now()}-${Math.random().toString(36).substr(2, 5)}`;
 

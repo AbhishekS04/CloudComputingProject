@@ -67,6 +67,15 @@ export const useSimulationStore = create((set, get) => ({
   selectedNode: { type: 'lb', id: 'load-balancer' }, // Default selection
   isDarkMode: initDefaultDarkMode(),
 
+  // Hard Mode ("Cisco Packet Tracer" interactive lab, strictly Dummy Sim only)
+  hardMode: false,
+  hardModeWifi: false,
+  hardModeSsid: 'Bifrost-Net',
+  hardModePlugged: { lb: false, 'dummy-1': false, 'dummy-2': false, 'dummy-3': false },
+  hardModeConnected: { lb: false, 'dummy-1': false, 'dummy-2': false, 'dummy-3': false },
+  hardModeTerminalOpen: false,
+  hardModeTerminalTarget: 'client', // 'client' | 'lb' | 'dummy-1' | 'dummy-2' | 'dummy-3'
+
   // Infrastructure
   servers: DEFAULT_SERVERS,
   clients: MOCK_CLIENTS,
@@ -99,8 +108,12 @@ export const useSimulationStore = create((set, get) => ({
     srv3Cpu: 22
   })),
 
-  // Logs & Audits
+  // Logs & Audits (strictly isolated per clusterMode)
   requestLogs: [],
+  requestLogsByMode: {
+    live: [],
+    dummy: [],
+  },
   events: [
     {
       id: 'evt-init',
@@ -110,30 +123,74 @@ export const useSimulationStore = create((set, get) => ({
       description: '3 backend Azure VMs connected and ready. Load balancer online.'
     }
   ],
+  eventsByMode: {
+    live: [
+      {
+        id: 'evt-init-live',
+        timestamp: Date.now() - 60000,
+        type: 'info',
+        title: 'Azure Cluster Ready',
+        description: '3 backend Azure VMs connected and ready. Load balancer online.'
+      }
+    ],
+    dummy: [
+      {
+        id: 'evt-init-dummy',
+        timestamp: Date.now() - 60000,
+        type: 'info',
+        title: 'Dummy Sandbox Ready',
+        description: 'Local simulation cluster initialized.'
+      }
+    ],
+  },
 
   // Actions
   setClusterMode: (mode) => {
     const isLive = mode === 'live';
+    const prevMode = get().clusterMode;
     const serverPool = isLive ? DEFAULT_SERVERS : DUMMY_SERVERS;
-    set((state) => ({
-      clusterMode: mode,
-      servers: serverPool.map((s) => ({
-        ...s,
-        activeConnections: 0,
-        totalRequests: 0,
-        successfulRequests: 0,
-        failedRequests: 0,
-      })),
-      metrics: {
-        ...state.metrics,
-        totalRequests: 0,
-        successfulRequests: 0,
-        failedRequests: 0,
-        currentRps: 0,
-        activeConnectionsTotal: 0,
-      },
-      selectedNode: { type: 'lb', id: 'load-balancer' }
-    }));
+    algorithmManager.reset();
+    set((state) => {
+      const nextRequestLogsByMode = {
+        ...state.requestLogsByMode,
+        [prevMode]: state.requestLogs,
+      };
+      const nextEventsByMode = {
+        ...state.eventsByMode,
+        [prevMode]: state.events,
+      };
+      return {
+        clusterMode: mode,
+        hardMode: false,
+        hardModeWifi: false,
+        hardModeTerminalOpen: false,
+        hardModeTerminalTarget: 'client',
+        hardModePlugged: { lb: false, 'dummy-1': false, 'dummy-2': false, 'dummy-3': false },
+        hardModeConnected: { lb: false, 'dummy-1': false, 'dummy-2': false, 'dummy-3': false },
+        activePackets: [],
+        requestLogsByMode: nextRequestLogsByMode,
+        eventsByMode: nextEventsByMode,
+        requestLogs: nextRequestLogsByMode[mode] || [],
+        events: nextEventsByMode[mode] || [],
+        servers: serverPool.map((s) => ({
+          ...s,
+          status: 'healthy',
+          activeConnections: 0,
+          totalRequests: 0,
+          successfulRequests: 0,
+          failedRequests: 0,
+        })),
+        metrics: {
+          ...state.metrics,
+          totalRequests: 0,
+          successfulRequests: 0,
+          failedRequests: 0,
+          currentRps: 0,
+          activeConnectionsTotal: 0,
+        },
+        selectedNode: { type: 'lb', id: 'load-balancer' }
+      };
+    });
     if (isLive) {
       syncRemoteAlgorithm(get().algorithm);
     }
@@ -144,6 +201,124 @@ export const useSimulationStore = create((set, get) => ({
         ? 'Connected to live 4-VM Azure cluster (VM 1 Load Balancer + 3 Backend Nodes).'
         : 'Operating in local sandbox simulation mode with dummy IPs.'
     });
+  },
+
+  enterHardMode: () => {
+    if (get().clusterMode !== 'dummy') return false;
+    set({
+      hardMode: true,
+      hardModeWifi: false,
+      hardModePlugged: { lb: false, 'dummy-1': false, 'dummy-2': false, 'dummy-3': false },
+      hardModeConnected: { lb: false, 'dummy-1': false, 'dummy-2': false, 'dummy-3': false },
+      hardModeTerminalOpen: false,
+      hardModeTerminalTarget: 'client',
+      servers: DUMMY_SERVERS.map((s) => ({
+        ...s,
+        status: 'disabled',
+        cpu: 0,
+        activeConnections: 0,
+        totalRequests: 0,
+        successfulRequests: 0,
+        failedRequests: 0,
+      })),
+    });
+    get().addEvent({
+      type: 'warning',
+      title: 'IT Lab Hard Mode Engaged',
+      description: 'All nodes powered down & unplugged. Patch cables, bring up Wi-Fi, and connect VMs via CLI.'
+    });
+    return true;
+  },
+
+  exitHardMode: () => {
+    const isLive = get().clusterMode === 'live';
+    const pool = isLive ? DEFAULT_SERVERS : DUMMY_SERVERS;
+    set({
+      hardMode: false,
+      hardModeWifi: false,
+      hardModeTerminalOpen: false,
+      servers: pool.map((s) => ({
+        ...s,
+        status: 'healthy',
+        cpu: s.cpu ?? 25,
+        activeConnections: 0,
+      })),
+    });
+    get().addEvent({
+      type: 'info',
+      title: 'Standard Sandbox Restored',
+      description: 'Exited IT Lab Hard Mode. All dummy nodes restored online.'
+    });
+  },
+
+  setHardModeTerminal: (open, target = null) => {
+    set((state) => ({
+      hardModeTerminalOpen: Boolean(open),
+      hardModeTerminalTarget: target || state.hardModeTerminalTarget,
+    }));
+  },
+
+  toggleHardModePlug: (nodeId) => {
+    const st = get();
+    if (!st.hardMode || st.clusterMode !== 'dummy') return false;
+    const nextPlugged = !st.hardModePlugged[nodeId];
+    set((state) => {
+      const updatedPlugged = { ...state.hardModePlugged, [nodeId]: nextPlugged };
+      const updatedConnected = {
+        ...state.hardModeConnected,
+        [nodeId]: nextPlugged ? state.hardModeConnected[nodeId] : false,
+      };
+      const updatedServers = state.servers.map((s) => {
+        if (s.id !== nodeId) return s;
+        if (!nextPlugged) {
+          return { ...s, status: 'disabled', cpu: 0, activeConnections: 0 };
+        }
+        return s;
+      });
+      return {
+        hardModePlugged: updatedPlugged,
+        hardModeConnected: updatedConnected,
+        servers: updatedServers,
+      };
+    });
+    return nextPlugged;
+  },
+
+  setHardModeWifi: (connected) => {
+    const nextWifi = Boolean(connected);
+    set((state) => ({
+      hardModeWifi: nextWifi,
+      hardModeConnected: {
+        ...state.hardModeConnected,
+        lb: nextWifi && Boolean(state.hardModePlugged.lb) ? state.hardModeConnected.lb : false,
+      },
+    }));
+    return nextWifi;
+  },
+
+  connectHardModeNode: (nodeId, connected = true) => {
+    const st = get();
+    if (!st.hardMode || st.clusterMode !== 'dummy') return { ok: false, reason: 'inactive' };
+    if (connected && !st.hardModePlugged[nodeId]) {
+      return { ok: false, reason: 'unplugged' };
+    }
+    if (connected && !st.hardModeWifi) {
+      return { ok: false, reason: 'nowifi' };
+    }
+    set((state) => ({
+      hardModeConnected: { ...state.hardModeConnected, [nodeId]: Boolean(connected) },
+      servers: state.servers.map((s, idx) =>
+        s.id === nodeId
+          ? {
+              ...s,
+              status: connected ? 'healthy' : 'disabled',
+              cpu: connected ? 22 + idx * 4 : 0,
+              activeConnections: connected ? 0 : 0,
+            }
+          : s
+      ),
+    }));
+    return { ok: true };
   },
 
   toggleClusterMode: () => {
@@ -462,12 +637,26 @@ export const useSimulationStore = create((set, get) => ({
       timestamp: Date.now(),
       ...event
     };
-    set((state) => ({
-      events: [newEvent, ...state.events.slice(0, 49)]
-    }));
+    set((state) => {
+      const nextEvents = [newEvent, ...state.events.slice(0, 49)];
+      return {
+        events: nextEvents,
+        eventsByMode: {
+          ...state.eventsByMode,
+          [state.clusterMode]: nextEvents,
+        },
+      };
+    });
   },
 
-  clearLogs: () => set({ requestLogs: [] }),
+  clearLogs: () =>
+    set((state) => ({
+      requestLogs: [],
+      requestLogsByMode: {
+        ...state.requestLogsByMode,
+        [state.clusterMode]: [],
+      },
+    })),
 
   addPacket: (packet) => {
     set((state) => ({

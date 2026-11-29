@@ -1,7 +1,7 @@
 ﻿import React, { useState, useEffect, useRef, useMemo, useCallback, memo } from 'react';
 import { THEMES } from './Visualizer3D';
 import { useSimulationStore } from '../../store/simulationStore';
-import { playDotIn, playDotOut } from '../../lib/sound';
+import { playDotIn, playDotOut, playPlugSnap } from '../../lib/sound';
 import { getGatewayHost } from '../../lib/gatewayConfig';
 
 const IS_LIVE_BACKEND = true;
@@ -267,7 +267,14 @@ const Visualizer2D = memo(function Visualizer2D({
   const storeMetrics = useSimulationStore((state) => state.metrics);
   const storeTargetRps = useSimulationStore((state) => state.targetRps);
   const storeAlgorithm = useSimulationStore((state) => state.algorithm);
-  const isLbOffline = IS_LIVE_BACKEND && storeClusterMode === 'live' && !storeLbOnline;
+  const storeHardMode = useSimulationStore((state) => state.hardMode);
+  const hardModeWifi = useSimulationStore((state) => state.hardModeWifi);
+  const hardModePlugged = useSimulationStore((state) => state.hardModePlugged);
+  const hardModeConnected = useSimulationStore((state) => state.hardModeConnected);
+  const toggleHardModePlug = useSimulationStore((state) => state.toggleHardModePlug);
+  const setHardModeTerminal = useSimulationStore((state) => state.setHardModeTerminal);
+  const inHardMode = storeClusterMode === 'dummy' && storeHardMode;
+  const isLbOffline = (IS_LIVE_BACKEND && storeClusterMode === 'live' && !storeLbOnline) || (inHardMode && !hardModePlugged.lb);
   const [servers, setServers] = useState(() => INITIAL_SERVERS);
 
   useEffect(() => {
@@ -874,6 +881,31 @@ const Visualizer2D = memo(function Visualizer2D({
   const vbH = viewport.h / effScale;
   const vbX = camera.cx - vbW / 2;
   const vbY = camera.cy - vbH / 2;
+
+  const toggleAllPsu2D = useCallback(() => {
+    const cur = useSimulationStore.getState();
+    const ids = ['lb', 'dummy-1', 'dummy-2', 'dummy-3'];
+    const allOn = ids.every((id) => Boolean(cur.hardModePlugged?.[id]));
+    const nextPlugged = { ...cur.hardModePlugged };
+    ids.forEach((id) => {
+      nextPlugged[id] = !allOn;
+    });
+    const nextConnected = { ...cur.hardModeConnected };
+    if (allOn) {
+      ids.forEach((id) => {
+        nextConnected[id] = false;
+      });
+    }
+    useSimulationStore.setState({ hardModePlugged: nextPlugged, hardModeConnected: nextConnected });
+    playPlugSnap(!allOn);
+    spawnToast(
+      1301,
+      344,
+      !allOn ? 'PSU 4/4 POWER ON' : 'PSU POWER OFF',
+      !allOn ? paletteRef.current.toastOkBg : paletteRef.current.toastFailBg,
+      !allOn ? paletteRef.current.toastOkText : paletteRef.current.toastFailText
+    );
+  }, [spawnToast]);
 
   const zoomCooldownRef = useRef(0);
   const wheelHandlerRef = useRef(null);
@@ -1736,7 +1768,12 @@ const Visualizer2D = memo(function Visualizer2D({
           <g>
             {/* Client -> LB Core Wires */}
             {layout.clientRoutes.map(({ route, client, startPt, endPt }) => {
-              const strokeCol = client.dashed ? palette.wireDashed : palette.wireActive;
+              const wireDown = inHardMode && !hardModeWifi;
+              const strokeCol = wireDown
+                ? palette.wireOffline
+                : client.dashed
+                ? palette.wireDashed
+                : palette.wireActive;
               return (
                 <g key={client.id}>
                   <path
@@ -1745,7 +1782,7 @@ const Visualizer2D = memo(function Visualizer2D({
                     stroke={strokeCol}
                     strokeWidth="2.5"
                     strokeLinecap="round"
-                    strokeDasharray={client.dashed ? '7 6' : undefined}
+                    strokeDasharray={wireDown || client.dashed ? '7 6' : undefined}
                   />
                   {/* Start Port Dock */}
                   <circle cx={startPt.x} cy={startPt.y} r="4.8" fill={palette.portRingFill} stroke={strokeCol} strokeWidth="2.1" />
@@ -1767,7 +1804,18 @@ const Visualizer2D = memo(function Visualizer2D({
 
             {/* LB Core -> Backend Server Wires */}
             {layout.serverRoutes.map(({ route, server, startPt, endPt }) => {
-              const strokeCol = server.healthy ? palette.wireActive : palette.wireOffline;
+              const plugged = inHardMode ? Boolean(hardModePlugged[server.id]) : true;
+              const connected = inHardMode ? Boolean(hardModeConnected[server.id] && hardModeWifi) : server.healthy;
+              const strokeCol = inHardMode
+                ? connected
+                  ? palette.wireActive
+                  : plugged
+                  ? '#d97706'
+                  : palette.wireOffline
+                : server.healthy
+                ? palette.wireActive
+                : palette.wireOffline;
+              const isDashedWire = inHardMode ? !connected : !server.healthy;
               return (
                 <g key={server.id}>
                   <path
@@ -1776,7 +1824,7 @@ const Visualizer2D = memo(function Visualizer2D({
                     stroke={strokeCol}
                     strokeWidth="2.5"
                     strokeLinecap="round"
-                    strokeDasharray={server.healthy ? undefined : '7 6'}
+                    strokeDasharray={isDashedWire ? '7 6' : undefined}
                   />
                   {/* Start Port Dock at LB */}
                   <circle cx={startPt.x} cy={startPt.y} r="4.8" fill={palette.portRingFill} stroke={strokeCol} strokeWidth="2.1" />
@@ -1839,9 +1887,14 @@ const Visualizer2D = memo(function Visualizer2D({
                 key={c.id}
                 transform={`translate(${c.x - c.w / 2}, ${c.y - c.h / 2})`}
                 className="cursor-pointer"
+                opacity={inHardMode && !hardModeWifi ? 0.52 : 1}
                 onClick={(e) => {
                   e.stopPropagation();
                   if (onSelectNode) onSelectNode({ type: "client", id: c.id, data: c });
+                  if (inHardMode) {
+                    setHardModeTerminal(true, 'client');
+                    return;
+                  }
                   const cr = layout.clientRoutes[idx];
                   if (cr) spawnPacket(cr.routeIdx, c.dashed ? 2 : 0, 1, 1.05, idx, true);
                 }}
@@ -1924,6 +1977,10 @@ const Visualizer2D = memo(function Visualizer2D({
             onClick={(e) => {
               e.stopPropagation();
               if (onSelectNode) onSelectNode({ type: "lb", id: "load-balancer" });
+              if (inHardMode) {
+                setHardModeTerminal(true, 'lb');
+                return;
+              }
               handleCycleAlgo();
             }}
           >
@@ -2029,7 +2086,13 @@ const Visualizer2D = memo(function Visualizer2D({
                 letterSpacing="0.06em"
                 fill={isLbOffline ? palette.pillOfflineText : palette.pillText}
               >
-                [ {isLbOffline ? 'LB OFFLINE' : ALGORITHMS[algoIdx]} ]
+                {inHardMode
+                  ? !hardModePlugged.lb
+                    ? '[ UNPLUGGED • OFF ]'
+                    : !hardModeWifi
+                    ? '[ PWR ON • NEED WIFI ]'
+                    : `[ ${ALGORITHMS[algoIdx]} ]`
+                  : `[ ${isLbOffline ? 'LB OFFLINE' : ALGORITHMS[algoIdx]} ]`}
               </text>
             </g>
           </g>
@@ -2037,9 +2100,12 @@ const Visualizer2D = memo(function Visualizer2D({
           {/* 7. Bottom Row: Periwinkle-Blue Backend Server Nodes */}
           <g>
             {layout.positionedServers.map((s, idx) => {
+              const srvPlugged = inHardMode ? Boolean(hardModePlugged[s.id]) : true;
+              const srvConnected = inHardMode ? Boolean(hardModeConnected[s.id] && hardModeWifi) : s.healthy;
+              const srvLit = inHardMode ? srvPlugged : s.healthy;
               const barW = s.w - 70;
-              const fillW = s.healthy ? Math.max(4, (barW * s.cpu) / 100) : 0;
-              const barColor = s.cpu > 78 ? '#e36652' : s.cpu > 62 ? '#eba444' : '#6ec472';
+              const fillW = srvLit ? Math.max(4, (barW * (srvConnected ? s.cpu : 8)) / 100) : 0;
+              const barColor = !srvConnected && inHardMode ? '#eab308' : s.cpu > 78 ? '#e36652' : s.cpu > 62 ? '#eba444' : '#6ec472';
 
               return (
                 <g
@@ -2049,6 +2115,10 @@ const Visualizer2D = memo(function Visualizer2D({
                   onClick={(e) => {
                     e.stopPropagation();
                     if (onSelectNode) onSelectNode({ type: "server", id: s.id, data: s });
+                    if (inHardMode) {
+                      setHardModeTerminal(true, s.id);
+                      return;
+                    }
                     if (storeClusterMode !== 'live') {
                       handleToggleServer(idx);
                     }
@@ -2062,8 +2132,8 @@ const Visualizer2D = memo(function Visualizer2D({
                       width={s.w}
                       height={s.h}
                       rx="13"
-                      fill={s.healthy ? palette.srvWall48 : palette.srvOffWall50}
-                      stroke={s.healthy ? palette.srvStroke : palette.srvOffStroke}
+                      fill={srvLit ? palette.srvWall48 : palette.srvOffWall50}
+                      stroke={srvLit ? palette.srvStroke : palette.srvOffStroke}
                       strokeWidth="2.5"
                     />
                     {/* Top Surface */}
@@ -2073,8 +2143,8 @@ const Visualizer2D = memo(function Visualizer2D({
                       width={s.w}
                       height={s.h}
                       rx="13"
-                      fill={s.healthy ? 'url(#srv-top-grad)' : 'url(#srv-off-grad)'}
-                      stroke={s.healthy ? palette.srvStroke : palette.srvOffStroke}
+                      fill={srvLit ? 'url(#srv-top-grad)' : 'url(#srv-off-grad)'}
+                      stroke={srvLit ? palette.srvStroke : palette.srvOffStroke}
                       strokeWidth="2.5"
                     />
                     {/* White Top Bevel Highlight */}
@@ -2087,8 +2157,8 @@ const Visualizer2D = memo(function Visualizer2D({
 
                     {/* Stacked Server Rack Icon with Live Flashing LEDs */}
                     <g transform="translate(29, 33)">
-                      <rect x="-15" y="-13" width="30" height="10.5" rx="2.5" fill={s.healthy ? palette.srvRackFill : palette.srvOffRackFill} stroke={s.healthy ? palette.srvRackStroke : palette.srvOffRackStroke} strokeWidth="2.1" />
-                      <line x1="-9" y1="-7.7" x2="1" y2="-7.7" stroke={s.healthy ? palette.srvRackStroke : palette.srvOffRackStroke} strokeWidth="2.1" strokeLinecap="round" />
+                      <rect x="-15" y="-13" width="30" height="10.5" rx="2.5" fill={srvLit ? palette.srvRackFill : palette.srvOffRackFill} stroke={srvLit ? palette.srvRackStroke : palette.srvOffRackStroke} strokeWidth="2.1" />
+                      <line x1="-9" y1="-7.7" x2="1" y2="-7.7" stroke={srvLit ? palette.srvRackStroke : palette.srvOffRackStroke} strokeWidth="2.1" strokeLinecap="round" />
                       <circle
                         ref={(el) => {
                           if (!serverLedRefs.current[s.id]) serverLedRefs.current[s.id] = {};
@@ -2097,11 +2167,11 @@ const Visualizer2D = memo(function Visualizer2D({
                         cx="8.5"
                         cy="-7.7"
                         r="2.2"
-                        fill={s.healthy ? palette.srvLedIdle : palette.srvLedOffline}
+                        fill={srvLit ? (inHardMode && !srvConnected ? '#facc15' : palette.srvLedIdle) : palette.srvLedOffline}
                       />
 
-                      <rect x="-15" y="1.5" width="30" height="10.5" rx="2.5" fill={s.healthy ? palette.srvRackFill : palette.srvOffRackFill} stroke={s.healthy ? palette.srvRackStroke : palette.srvOffRackStroke} strokeWidth="2.1" />
-                      <line x1="-9" y1="6.7" x2="1" y2="6.7" stroke={s.healthy ? palette.srvRackStroke : palette.srvOffRackStroke} strokeWidth="2.1" strokeLinecap="round" />
+                      <rect x="-15" y="1.5" width="30" height="10.5" rx="2.5" fill={srvLit ? palette.srvRackFill : palette.srvOffRackFill} stroke={srvLit ? palette.srvRackStroke : palette.srvOffRackStroke} strokeWidth="2.1" />
+                      <line x1="-9" y1="6.7" x2="1" y2="6.7" stroke={srvLit ? palette.srvRackStroke : palette.srvOffRackStroke} strokeWidth="2.1" strokeLinecap="round" />
                       <circle
                         ref={(el) => {
                           if (!serverLedRefs.current[s.id]) serverLedRefs.current[s.id] = {};
@@ -2110,7 +2180,7 @@ const Visualizer2D = memo(function Visualizer2D({
                         cx="8.5"
                         cy="6.7"
                         r="2.2"
-                        fill={s.healthy ? palette.srvLedIdle : palette.srvLedOffline}
+                        fill={srvLit ? (inHardMode && !srvConnected ? '#facc15' : palette.srvLedIdle) : palette.srvLedOffline}
                       />
                     </g>
 
@@ -2121,7 +2191,7 @@ const Visualizer2D = memo(function Visualizer2D({
                       fontFamily="'Inter', sans-serif"
                       fontSize="15"
                       fontWeight="800"
-                      fill={s.healthy ? palette.srvTitle : palette.srvOffTitle}
+                      fill={srvLit ? palette.srvTitle : palette.srvOffTitle}
                     >
                       {s.name}
                     </text>
@@ -2131,7 +2201,7 @@ const Visualizer2D = memo(function Visualizer2D({
                       fontFamily="'JetBrains Mono', monospace"
                       fontSize="9.5"
                       fontWeight="600"
-                      fill={isDark ? '#60a5fa' : '#2563eb'}
+                      fill={srvLit ? (isDark ? '#60a5fa' : '#2563eb') : palette.srvOffSubtitle}
                     >
                       Pub: {s.publicIp || s.ip}
                     </text>
@@ -2141,7 +2211,7 @@ const Visualizer2D = memo(function Visualizer2D({
                       fontFamily="'JetBrains Mono', monospace"
                       fontSize="9"
                       fontWeight="500"
-                      fill={isDark ? '#34d399' : '#059669'}
+                      fill={srvLit ? (isDark ? '#34d399' : '#059669') : palette.srvOffSubtitle}
                     >
                       Priv: {s.privateIp || '10.0.1.10'}
                     </text>
@@ -2153,8 +2223,8 @@ const Visualizer2D = memo(function Visualizer2D({
                       width="37"
                       height="20"
                       rx="10"
-                      fill={s.healthy ? palette.pillToggleOn : palette.pillToggleOff}
-                      stroke={s.healthy ? palette.srvStroke : palette.srvOffStroke}
+                      fill={!srvLit ? palette.pillToggleOff : inHardMode && !srvConnected ? '#fde047' : palette.pillToggleOn}
+                      stroke={srvLit ? palette.srvStroke : palette.srvOffStroke}
                       strokeWidth="2"
                     />
                     <text
@@ -2166,7 +2236,7 @@ const Visualizer2D = memo(function Visualizer2D({
                       fontWeight="800"
                       fill="#23211e"
                     >
-                      {s.healthy ? 'ON' : 'OFF'}
+                      {!srvLit ? 'OFF' : inHardMode && !srvConnected ? 'PWR' : 'ON'}
                     </text>
 
                     {/* Inner Telemetry Box */}
@@ -2176,15 +2246,15 @@ const Visualizer2D = memo(function Visualizer2D({
                       width={s.w - 24}
                       height="67"
                       rx="9"
-                      fill={s.healthy ? palette.pillBg : palette.pillOfflineBg}
-                      stroke={s.healthy ? palette.srvStroke : palette.srvOffStroke}
+                      fill={srvLit ? palette.pillBg : palette.pillOfflineBg}
+                      stroke={srvLit ? palette.srvStroke : palette.srvOffStroke}
                       strokeWidth="2.1"
                     />
 
                     {/* Spinning Gear Icon */}
                     <g transform="translate(29, 83)">
                       <path
-                        className={`gear-spin ${!s.healthy || isPaused ? 'gear-paused' : ''}`}
+                        className={`gear-spin ${!srvConnected || isPaused ? 'gear-paused' : ''}`}
                         d="M -2 -7.2 L 2 -7.2 L 2.6 -5.0 L 4.6 -4.0 L 6.6 -5.0 L 8.2 -2.4 L 6.4 -0.8 L 6.4 0.8 L 8.2 2.4 L 6.6 5.0 L 4.6 4.0 L 2.6 5.0 L 2 7.2 L -2 7.2 L -2.6 5.0 L -4.6 4.0 L -6.6 5.0 L -8.2 2.4 L -6.4 0.8 L -6.4 -0.8 L -8.2 -2.4 L -6.6 -5.0 L -4.6 -4.0 L -2.6 -5.0 Z"
                         fill={palette.pillGear}
                       />
@@ -2202,7 +2272,7 @@ const Visualizer2D = memo(function Visualizer2D({
                       stroke="#23211e"
                       strokeWidth="1.5"
                     />
-                    {s.healthy && (
+                    {srvLit && (
                       <rect
                         x="47"
                         y="79"
@@ -2220,9 +2290,21 @@ const Visualizer2D = memo(function Visualizer2D({
                       fontFamily="'JetBrains Mono', monospace"
                       fontSize="11"
                       fontWeight="800"
-                      fill={s.healthy ? '#23211e' : '#94291b'}
+                      fill={srvLit ? '#23211e' : '#94291b'}
                     >
-                      {s.healthy ? `CPU ${s.cpu}% • ${s.totalRequests || 0} reqs` : (s.status === 'failed' ? 'CRASHED • FAILOVER ACTIVE' : 'OFFLINE • FAILOVER ACTIVE')}
+                      {inHardMode
+                        ? !srvPlugged
+                          ? 'UNPLUGGED • POWER OFF'
+                          : !hardModeWifi
+                          ? 'LIGHTS ON • CONNECT WIFI'
+                          : !hardModeConnected[s.id]
+                          ? 'LIGHTS ON • CLI CONNECT'
+                          : `CPU ${s.cpu}% • ${s.totalRequests || 0} reqs`
+                        : s.healthy
+                        ? `CPU ${s.cpu}% • ${s.totalRequests || 0} reqs`
+                        : s.status === 'failed'
+                        ? 'CRASHED • FAILOVER ACTIVE'
+                        : 'OFFLINE • FAILOVER ACTIVE'}
                     </text>
                   </g>
                 </g>
@@ -2279,6 +2361,199 @@ const Visualizer2D = memo(function Visualizer2D({
               </g>
             ))}
           </g>
+
+          {/* 9. Hard Mode 2.5D Power Supply Unit (PSU) & Pre-Attached Arrow Wires */}
+          {inHardMode && (() => {
+            const psuX = 1208;
+            const psuY = 364;
+            const psuW = 186;
+            const psuH = 122;
+            const srvs = layout.positionedServers;
+            const s1 = srvs[0];
+            const s2 = srvs[1];
+            const s3 = srvs[2];
+            const lbBox = layout.LB;
+            const pluggedCount = Object.values(hardModePlugged).filter(Boolean).length;
+
+            const psuWires = [
+              {
+                id: 'lb',
+                label: 'LB CORE',
+                accent: '#f59e0b',
+                jacket: '#d97706',
+                pts: [
+                  { x: psuX - 2, y: lbBox.y - 12 },
+                  { x: lbBox.x + lbBox.w / 2 + 2, y: lbBox.y - 12 }
+                ],
+                startRot: 180,
+                endRot: 180
+              },
+              ...(s3 ? [{
+                id: 'dummy-3',
+                label: 'VM C',
+                accent: '#818cf8',
+                jacket: '#4f46e5',
+                pts: [
+                  { x: psuX + 38, y: psuY + psuH + 2 },
+                  { x: psuX + 38, y: s3.y },
+                  { x: s3.x + s3.w / 2 + 2, y: s3.y }
+                ],
+                startRot: 90,
+                endRot: 180
+              }] : []),
+              ...(s2 ? [{
+                id: 'dummy-2',
+                label: 'VM B',
+                accent: '#0ea5e9',
+                jacket: '#0284c7',
+                pts: [
+                  { x: psuX + 74, y: psuY + psuH + 2 },
+                  { x: psuX + 74, y: s2.y + s2.h / 2 + 36 },
+                  { x: s2.x, y: s2.y + s2.h / 2 + 36 },
+                  { x: s2.x, y: s2.y + s2.h / 2 + 2 }
+                ],
+                startRot: 90,
+                endRot: -90
+              }] : []),
+              ...(s1 ? [{
+                id: 'dummy-1',
+                label: 'VM A',
+                accent: '#3b82f6',
+                jacket: '#2563eb',
+                pts: [
+                  { x: psuX + 110, y: psuY + psuH + 2 },
+                  { x: psuX + 110, y: s1.y + s1.h / 2 + 62 },
+                  { x: s1.x, y: s1.y + s1.h / 2 + 62 },
+                  { x: s1.x, y: s1.y + s1.h / 2 + 2 }
+                ],
+                startRot: 90,
+                endRot: -90
+              }] : [])
+            ];
+
+            return (
+              <g>
+                {/* Pre-Attached Non-Crossing Physical Power Cables (Distinct from Data Lines) */}
+                {psuWires.map((ch) => {
+                  const plugged = Boolean(hardModePlugged[ch.id]);
+                  const linked =
+                    ch.id === 'lb'
+                      ? Boolean(plugged && hardModeWifi)
+                      : Boolean(plugged && hardModeConnected[ch.id] && hardModeWifi);
+                  const coreCol = plugged ? '#f59e0b' : '#272e3f';
+                  const ledCol = linked ? '#4ade80' : plugged ? '#fbbf24' : '#f43f5e';
+                  const sleeveStrokeCol = linked ? '#166534' : plugged ? '#92400e' : '#07090d';
+                  const route = buildRoundedOrthogonalRoute(ch.pts, 18);
+                  const startPt = ch.pts[0];
+                  const endPt = ch.pts[ch.pts.length - 1];
+                  const startBootRot = (ch.startRot + 180) % 360;
+
+                  return (
+                    <g
+                      key={ch.id}
+                      className="cursor-pointer"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        const nextOn = !plugged;
+                        useSimulationStore.getState().toggleHardModePlug(ch.id);
+                        playPlugSnap(nextOn);
+                        spawnToast(
+                          endPt.x,
+                          endPt.y - 20,
+                          nextOn ? `${ch.label} POWERED` : `${ch.label} OFF`,
+                          nextOn ? paletteRef.current.toastOkBg : paletteRef.current.toastFailBg,
+                          nextOn ? paletteRef.current.toastOkText : paletteRef.current.toastFailText
+                        );
+                      }}
+                    >
+                      {/* Thick Outer Rubber Jacket */}
+                      <path
+                        d={route.svgPath}
+                        fill="none"
+                        stroke="#090b10"
+                        strokeWidth="7.6"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      />
+                      {/* Inner Insulated Power Core */}
+                      <path
+                        d={route.svgPath}
+                        fill="none"
+                        stroke={coreCol}
+                        strokeWidth="2.8"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      />
+                      {/* Invisible Hit Target for Easy Rail Toggling */}
+                      <path
+                        d={route.svgPath}
+                        fill="none"
+                        stroke="transparent"
+                        strokeWidth="18"
+                        strokeLinecap="round"
+                      />
+                      {/* Fixed Card-Wall AC Socket & Seated Plug at PSU */}
+                      <g transform={`translate(${startPt.x}, ${startPt.y}) rotate(${startBootRot})`}>
+                        <rect x="-2" y="-6.5" width="6" height="13" rx="2" fill="#07090e" stroke="#334155" strokeWidth="1.2" />
+                        <rect x="-14" y="-4.1" width="12.5" height="8.2" rx="2.4" fill="#141821" stroke={sleeveStrokeCol} strokeWidth="1.4" />
+                        <circle cx="-7.5" cy="0" r="1.85" fill={ledCol} />
+                      </g>
+                      {/* Fixed Card-Wall AC Socket & Seated Plug at Powered Node */}
+                      <g transform={`translate(${endPt.x}, ${endPt.y}) rotate(${ch.endRot})`}>
+                        <rect x="-2" y="-6.5" width="6" height="13" rx="2" fill="#07090e" stroke="#334155" strokeWidth="1.2" />
+                        <rect x="-14" y="-4.1" width="12.5" height="8.2" rx="2.4" fill="#141821" stroke={sleeveStrokeCol} strokeWidth="1.4" />
+                        <circle cx="-7.5" cy="0" r="1.85" fill={ledCol} />
+                      </g>
+                    </g>
+                  );
+                })}
+
+                {/* Right-Side 2.5D POWER SUPPLY Unit (Click to Toggle All 4 Rails) */}
+                <g
+                  transform={`translate(${psuX}, ${psuY})`}
+                  className="cursor-pointer"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    toggleAllPsu2D();
+                  }}
+                >
+                  <rect x="4" y="6" width={psuW} height={psuH} rx="13" fill="#0d1018" stroke="#18181b" strokeWidth="2.5" />
+                  <rect x="0" y="0" width={psuW} height={psuH} rx="13" fill="#1e2433" stroke="#18181b" strokeWidth="2.5" />
+                  <path d={`M 14 2.5 H ${psuW - 14}`} stroke="#3b4661" strokeWidth="2.4" strokeLinecap="round" />
+
+                  <circle cx="28" cy="28" r="14" fill="#0f172a" stroke="#f59e0b" strokeWidth="2" />
+                  <path d="M 30 19 L 22 28 L 28 28 L 26 37 L 34 28 L 28 28 Z" fill="#fbbf24" />
+                  <text x="50" y="27" fontFamily="'JetBrains Mono', monospace" fontSize="12" fontWeight="800" fill="#f8fafc">
+                    POWER SUPPLY
+                  </text>
+                  <text x="50" y="42" fontFamily="'JetBrains Mono', monospace" fontSize="9.5" fontWeight="700" fill="#fbbf24">
+                    650W · {pluggedCount}/4 ACTIVE
+                  </text>
+
+                  <rect x="14" y="58" width="90" height="48" rx="8" fill="#131722" stroke="#2e374a" strokeWidth="1.6" />
+                  {[68, 78, 88, 98].map((ly) => (
+                    <line key={ly} x1="24" y1={ly} x2="94" y2={ly} stroke="#334155" strokeWidth="2.2" strokeLinecap="round" />
+                  ))}
+                  <rect
+                    x="114"
+                    y="60"
+                    width="54"
+                    height="20"
+                    rx="5"
+                    fill={pluggedCount > 0 ? '#4ade80' : '#f43f5e'}
+                    stroke="#0f172a"
+                    strokeWidth="1.8"
+                  />
+                  <text x="141" y="73.5" textAnchor="middle" fontFamily="'JetBrains Mono', monospace" fontSize="9.5" fontWeight="800" fill="#0f172a">
+                    {pluggedCount > 0 ? 'AC ON' : 'AC OFF'}
+                  </text>
+                  <text x="141" y="98" textAnchor="middle" fontFamily="'JetBrains Mono', monospace" fontSize="9" fontWeight="700" fill="#94a3b8">
+                    120V PDU
+                  </text>
+                </g>
+              </g>
+            );
+          })()}
         </svg>
       </div>
 
