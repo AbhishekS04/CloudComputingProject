@@ -20,3 +20,7 @@ logs/
 # OS
 .DS_Store
 Thumbs.db
+
+# Presentation script / personal notes
+BIFROST_Presentation_Script.pdf
+BIFROST_Presentation_Script.md

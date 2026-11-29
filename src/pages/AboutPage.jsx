@@ -264,13 +264,17 @@ const TEAM_MEMBERS = [
   },
   {
     name: 'Suvasree Sarkar',
-    role: 'N/A',
+    role: '',
     status: 'na',
+    githubUrl: 'https://github.com/Suvasree76',
+    avatarUrl: 'https://github.com/Suvasree76.png?size=128',
   },
   {
     name: 'Shreyali Guha',
-    role: 'N/A',
+    role: '',
     status: 'na',
+    githubUrl: 'https://github.com/Shreyali02',
+    avatarUrl: 'https://github.com/Shreyali02.png?size=128',
   },
 ];
 
@@ -844,15 +848,17 @@ npm run build`;
                             />
                           )}
                         </div>
-                        <p
-                          className={`mt-0.5 text-[11.5px] leading-snug ${
-                            isNa
-                              ? 'font-mono text-neutral-400 dark:text-neutral-500'
-                              : 'text-neutral-600 dark:text-neutral-300'
-                          }`}
-                        >
-                          {member.role}
-                        </p>
+                        {member.role && (
+                          <p
+                            className={`mt-0.5 text-[11.5px] leading-snug ${
+                              isNa
+                                ? 'font-mono text-neutral-400 dark:text-neutral-500'
+                                : 'text-neutral-600 dark:text-neutral-300'
+                            }`}
+                          >
+                            {member.role}
+                          </p>
+                        )}
                       </div>
                     </>
                   );
@@ -864,7 +870,7 @@ npm run build`;
                         href={member.githubUrl}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="group rounded-xl border border-black/[0.08] dark:border-white/[0.08] bg-white/80 dark:bg-white/[0.025] hover:border-black/20 dark:hover:border-white/20 px-3.5 py-3 flex items-start gap-3 transition-colors"
+                        className={`group rounded-xl border border-black/[0.08] dark:border-white/[0.08] bg-white/80 dark:bg-white/[0.025] hover:border-black/20 dark:hover:border-white/20 px-3.5 py-3 flex ${member.role ? 'items-start' : 'items-center'} gap-3 transition-colors`}
                       >
                         {content}
                       </a>
@@ -874,7 +880,7 @@ npm run build`;
                   return (
                     <div
                       key={member.name}
-                      className="rounded-xl border border-black/[0.08] dark:border-white/[0.08] bg-white/80 dark:bg-white/[0.025] px-3.5 py-3 flex items-start gap-3"
+                      className={`rounded-xl border border-black/[0.08] dark:border-white/[0.08] bg-white/80 dark:bg-white/[0.025] px-3.5 py-3 flex ${member.role ? 'items-start' : 'items-center'} gap-3`}
                     >
                       {content}
                     </div>
