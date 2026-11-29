@@ -254,6 +254,8 @@ const TEAM_MEMBERS = [
     name: 'Samriddhi Sinha',
     role: 'UI Support & Visual Design Assistance',
     status: 'active',
+    githubUrl: 'https://github.com/Samriddhie',
+    avatarUrl: 'https://github.com/Samriddhie.png?size=128',
   },
   {
     name: 'Snehasish Mondal',
