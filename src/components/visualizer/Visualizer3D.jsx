@@ -1,6 +1,6 @@
 ﻿import React, { useEffect, useRef, useState, useCallback, memo } from 'react';
 import { useSimulationStore } from '../../store/simulationStore';
-import { playDotIn, playDotOut } from '../../lib/sound';
+import { playDotIn, playDotOut, playPlugSnap } from '../../lib/sound';
 
 const IS_LIVE_BACKEND = true;
 
@@ -43,7 +43,7 @@ function invIso(x, y) {
 // ============================================================================
 // 2. TOPOLOGY & CONSTANTS (NO CLUTTER BADGES, PURE CLIENTS -> LB -> SERVERS)
 // ============================================================================
-const ALGORITHMS = ['ROUND ROBIN', 'LEAST CONN', 'IP HASH'];
+const ALGORITHMS = ['ROUND ROBIN', 'LEAST CONN'];
 const RPS_LEVELS = [12, 45, 180, 1000, 5000];
 
 const CLIENT_PRESETS = [
@@ -588,6 +588,24 @@ function createIsoDiamondBlockSVG({
     iconG.appendChild(gCircle);
     iconG.appendChild(gEllipse);
     iconG.appendChild(gLine);
+  } else if (iconType === 'psu') {
+    const psuRing = createSVG('circle', {
+      cx: 0,
+      cy: 0,
+      r: 18,
+      fill: '#0f172a',
+      stroke: '#f59e0b',
+      'stroke-width': '2.4',
+    });
+    const psuBolt = createSVG('path', {
+      d: 'M 2 -11 L -7 1 L 0 1 L -2 11 L 7 -1 L 0 -1 Z',
+      fill: '#fbbf24',
+      stroke: '#78350f',
+      'stroke-width': '1.1',
+      'stroke-linejoin': 'round',
+    });
+    iconG.appendChild(psuRing);
+    iconG.appendChild(psuBolt);
   } else if (iconType === 'server') {
     const rackBox1 = createSVG('rect', {
       x: -22,
@@ -663,13 +681,14 @@ function createIsoDiamondBlockSVG({
     ? (palette.srvOffSubtitle || palette.srvOffTitle)
     : (palette.srvSubtitle || titleColor);
 
+  const isPsu = iconType === 'psu';
   const t1 = createSVG('text', {
     x: centerTop.x.toFixed(1),
-    y: (centerTop.y + (isGlobe ? 11 : 17)).toFixed(1),
+    y: (centerTop.y + (isGlobe ? 11 : isPsu ? 14 : 17)).toFixed(1),
     'text-anchor': 'middle',
-    fill: titleColor,
+    fill: isPsu ? '#f8fafc' : titleColor,
     'font-family': "'JetBrains Mono', monospace",
-    'font-size': isGlobe ? '15.5px' : '16.5px',
+    'font-size': isGlobe ? '15.5px' : isPsu ? '12.8px' : '16.5px',
     'font-weight': '800',
     'letter-spacing': '-0.02em',
   });
@@ -682,7 +701,7 @@ function createIsoDiamondBlockSVG({
       x: centerTop.x.toFixed(1),
       y: (centerTop.y + (isGlobe ? 29 : 35)).toFixed(1),
       'text-anchor': 'middle',
-      fill: titleColor,
+      fill: isPsu ? '#f8fafc' : titleColor,
       'font-family': "'JetBrains Mono', monospace",
       'font-size': isGlobe ? '14.5px' : '15.5px',
       'font-weight': '700',
@@ -695,16 +714,63 @@ function createIsoDiamondBlockSVG({
   if (subtitle) {
     subEl = createSVG('text', {
       x: centerTop.x.toFixed(1),
-      y: (centerTop.y + (isGlobe ? 47 : title2 ? 52 : 35)).toFixed(1),
+      y: (centerTop.y + (isGlobe ? 47 : isPsu ? 30 : title2 ? 52 : 35)).toFixed(1),
       'text-anchor': 'middle',
-      fill: subColor,
+      fill: isPsu ? '#fbbf24' : subColor,
       'font-family': "'JetBrains Mono', monospace",
-      'font-size': isGlobe ? '10px' : '9.5px',
+      'font-size': isGlobe ? '10px' : isPsu ? '8.8px' : '9.5px',
       'font-weight': '700',
       'letter-spacing': isGlobe ? '0.06em' : '0.01em',
     });
     subEl.textContent = subtitle;
     bounceG.appendChild(subEl);
+  }
+
+  if (isPsu) {
+    const psuLeftCenter = iso(u, v + halfSize, height * 0.50);
+    const psuRightCenter = iso(u + halfSize, v, height * 0.50);
+    const psuLeftG = createSVG('g', {
+      transform: `translate(${psuLeftCenter.x.toFixed(2)}, ${(psuLeftCenter.y - 5.5).toFixed(2)}) skewY(26.565)`,
+    });
+    [-4.5, 0, 4.5].forEach((vy) => {
+      psuLeftG.appendChild(createSVG('rect', { x: -38, y: vy - 1.1, width: 32, height: 2.2, rx: 1, fill: '#0f172a' }));
+    });
+    const psuBadgeBg = createSVG('rect', { x: 4, y: -6.5, width: 34, height: 13, rx: 3, fill: '#fbbf24' });
+    const psuBadgeTxt = createSVG('text', {
+      x: 21,
+      y: 2.5,
+      'text-anchor': 'middle',
+      fill: '#0f172a',
+      'font-family': "'JetBrains Mono', monospace",
+      'font-size': '7.6px',
+      'font-weight': '800',
+    });
+    psuBadgeTxt.textContent = '120V';
+    psuLeftG.appendChild(psuBadgeBg);
+    psuLeftG.appendChild(psuBadgeTxt);
+    bounceG.appendChild(psuLeftG);
+
+    const psuRightG = createSVG('g', {
+      transform: `translate(${psuRightCenter.x.toFixed(2)}, ${psuRightCenter.y.toFixed(2)}) skewY(-26.565)`,
+    });
+    [-4.5, 0, 4.5].forEach((vy) => {
+      psuRightG.appendChild(createSVG('rect', { x: -34, y: vy - 1.1, width: 28, height: 2.2, rx: 1, fill: '#0f172a' }));
+    });
+    psuRightG.appendChild(createSVG('circle', { cx: 6, cy: 0, r: 3.2, fill: '#4ade80' }));
+    const psuSwitch = createSVG('rect', { x: 15, y: -6.5, width: 28, height: 13, rx: 3, fill: '#4ade80' });
+    const psuSwitchTxt = createSVG('text', {
+      x: 29,
+      y: 2.5,
+      'text-anchor': 'middle',
+      fill: '#0f172a',
+      'font-family': "'JetBrains Mono', monospace",
+      'font-size': '7.5px',
+      'font-weight': '800',
+    });
+    psuSwitchTxt.textContent = 'AC ON';
+    psuRightG.appendChild(psuSwitch);
+    psuRightG.appendChild(psuSwitchTxt);
+    bounceG.appendChild(psuRightG);
   }
 
   let meter = null;
@@ -732,7 +798,7 @@ function createIsoDiamondBlockSVG({
     });
 
     const gearHoleColor = isDarkWall ? '#274787' : '#8eb1e6';
-    const gearWrap = createSVG('g', { transform: 'translate(-47, -7.2) scale(0.58)' });
+    const gearWrap = createSVG('g', { transform: 'translate(-37, -7.2) scale(0.58)' });
     const gearPath = createSVG('path', {
       class: 'svg-gear-spin',
       d: 'M -2 -7.2 L 2 -7.2 L 2.6 -5.0 L 4.6 -4.0 L 6.6 -5.0 L 8.2 -2.4 L 6.4 -0.8 L 6.4 0.8 L 8.2 2.4 L 6.6 5.0 L 4.6 4.0 L 2.6 5.0 L 2 7.2 L -2 7.2 L -2.6 5.0 L -4.6 4.0 L -6.6 5.0 L -8.2 2.4 L -6.4 0.8 L -6.4 -0.8 L -8.2 -2.4 L -6.6 -5.0 L -4.6 -4.0 L -2.6 -5.0 Z',
@@ -744,19 +810,19 @@ function createIsoDiamondBlockSVG({
     leftMeterG.appendChild(gearWrap);
 
     const cpuText = createSVG('text', {
-      x: -38,
+      x: -28,
       y: -4.0,
       'text-anchor': 'start',
       fill: palette.srvTitle,
       'font-family': "'JetBrains Mono', monospace",
-      'font-size': '9.6px',
+      'font-size': '9.4px',
       'font-weight': '800',
     });
     cpuText.textContent = '0%';
     leftMeterG.appendChild(cpuText);
 
     const reqText = createSVG('text', {
-      x: 52,
+      x: 54,
       y: -4.2,
       'text-anchor': 'end',
       fill: palette.srvSubtitle,
@@ -770,17 +836,17 @@ function createIsoDiamondBlockSVG({
     // 3 Machined Cooling Vent Louvers cut into the left side of the front-left chassis wall
     const leftVentSlots = [2.0, 6.2, 10.4].map((vy) => {
       const slot = createSVG('rect', {
-        x: -52,
+        x: -42,
         y: vy - 1.1,
-        width: 34,
+        width: 26,
         height: 2.2,
         rx: 1.1,
         fill: wallVentFill,
       });
       const lip = createSVG('line', {
-        x1: -51,
+        x1: -41,
         y1: vy + 1.3,
-        x2: -19,
+        x2: -17,
         y2: vy + 1.3,
         stroke: wallVentHighlight,
         'stroke-width': '0.75',
@@ -794,20 +860,20 @@ function createIsoDiamondBlockSVG({
     const ledCount = 7;
     const ledSegments = [];
     for (let sIdx = 0; sIdx < ledCount; sIdx++) {
-      const cx = -7 + sIdx * 9.3;
+      const cx = -6 + sIdx * 8.6;
       const cy = 6.2;
       leftMeterG.appendChild(
         createSVG('circle', {
           cx,
           cy,
-          r: 3.1,
+          r: 3.0,
           fill: socketColor,
         })
       );
       const seg = createSVG('circle', {
         cx,
         cy,
-        r: 1.9,
+        r: 1.85,
         fill: '#1c2f52',
       });
       leftMeterG.appendChild(seg);
@@ -1000,17 +1066,17 @@ function createIsoDiamondBlockSVG({
 
     const rightVentSlots = [-7.5, -2.5, 2.5, 7.5].map((vy) => {
       const slot = createSVG('rect', {
-        x: -44,
+        x: -49,
         y: vy - 1.2,
-        width: 36,
+        width: 34,
         height: 2.5,
         rx: 1.2,
         fill: '#8c5a08',
       });
       const lip = createSVG('line', {
-        x1: -43,
+        x1: -48,
         y1: vy + 1.5,
-        x2: -9,
+        x2: -16,
         y2: vy + 1.5,
         stroke: 'rgba(255, 244, 204, 0.25)',
         'stroke-width': '0.8',
@@ -1020,13 +1086,13 @@ function createIsoDiamondBlockSVG({
       return { slot, lip };
     });
 
-    const hbLed1 = createSVG('circle', { cx: -1, cy: -4.2, r: 2.1, fill: '#4ade80' });
-    const hbLed2 = createSVG('circle', { cx: -1, cy: 3.8, r: 2.1, fill: '#38bdf8' });
+    const hbLed1 = createSVG('circle', { cx: -8, cy: -4.2, r: 2.1, fill: '#4ade80' });
+    const hbLed2 = createSVG('circle', { cx: -8, cy: 3.8, r: 2.1, fill: '#38bdf8' });
     lbRightG.appendChild(
-      createSVG('circle', { cx: -1, cy: -4.2, r: 3.1, fill: '#1a1207' })
+      createSVG('circle', { cx: -8, cy: -4.2, r: 3.1, fill: '#1a1207' })
     );
     lbRightG.appendChild(
-      createSVG('circle', { cx: -1, cy: 3.8, r: 3.1, fill: '#1a1207' })
+      createSVG('circle', { cx: -8, cy: 3.8, r: 3.1, fill: '#1a1207' })
     );
     lbRightG.appendChild(hbLed1);
     lbRightG.appendChild(hbLed2);
@@ -1034,9 +1100,9 @@ function createIsoDiamondBlockSVG({
     // Flush hardware socket + LIVE / DOWN rocker
     lbRightG.appendChild(
       createSVG('rect', {
-        x: 6,
+        x: -1,
         y: -8.5,
-        width: 39,
+        width: 35,
         height: 17,
         rx: 4,
         fill: '#1a1207',
@@ -1044,9 +1110,9 @@ function createIsoDiamondBlockSVG({
     );
 
     const livePillBg = createSVG('rect', {
-      x: 7.5,
+      x: 0.5,
       y: -7,
-      width: 36,
+      width: 32,
       height: 14,
       rx: 3,
       fill: '#4ade80',
@@ -1054,12 +1120,12 @@ function createIsoDiamondBlockSVG({
     lbRightG.appendChild(livePillBg);
 
     const livePillText = createSVG('text', {
-      x: 25.5,
+      x: 16.5,
       y: 3.0,
       'text-anchor': 'middle',
       fill: '#0f172a',
       'font-family': "'JetBrains Mono', monospace",
-      'font-size': '8.8px',
+      'font-size': '8.4px',
       'font-weight': '800',
     });
     livePillText.textContent = 'LIVE';
@@ -2244,6 +2310,7 @@ export const LoadBalancerVisualizer = memo(function LoadBalancerVisualizer({ the
       if (liveSrvs && liveSrvs.length > 0) {
         STATE.servers = liveSrvs.map((s) => ({
           id: s.id,
+          storeId: s.id,
           name: s.name,
           ip: s.publicIp || s.ip || '52.172.229.225:5001',
           publicIp: s.publicIp || s.ip || '52.172.229.225:5001',
@@ -2264,7 +2331,7 @@ export const LoadBalancerVisualizer = memo(function LoadBalancerVisualizer({ the
       isPaused = !useSimulationStore.getState().isRunning;
       targetRPS = useSimulationStore.getState().targetRps;
       const initAlgo = useSimulationStore.getState().algorithm;
-      currentAlgoIdx = initAlgo === 'LEAST_CONNECTIONS' ? 1 : initAlgo === 'IP_HASH' ? 2 : 0;
+      currentAlgoIdx = initAlgo === 'LEAST_CONNECTIONS' ? 1 : 0;
       syncHudMetrics(useSimulationStore.getState());
     }
     let rrCounter = 0;
@@ -2285,6 +2352,8 @@ export const LoadBalancerVisualizer = memo(function LoadBalancerVisualizer({ the
     let lbNodeRef = null;
     let lbSwitchingArcEl = null;
     let currentLbOnline = IS_LIVE_BACKEND ? useSimulationStore.getState().lbOnline : true;
+    let syncHardMode3DFn = null;
+    let refreshPsuHoverFn = null;
     let wiresGroupEl = null;
     let blocksGroupEl = null;
     let pillsGroupEl = null;
@@ -2325,8 +2394,9 @@ export const LoadBalancerVisualizer = memo(function LoadBalancerVisualizer({ the
     const pktSpeed = new Float32Array(MAX_PACKETS);
     const pktClientOrigin = new Uint8Array(MAX_PACKETS);
     const pktTargetSrv = new Int16Array(MAX_PACKETS);
-    const pktFlags = new Uint8Array(MAX_PACKETS); // bit 1: directNoLb, bit 2: isErr
+    const pktFlags = new Uint8Array(MAX_PACKETS); // bit 1: directNoLb, bit 2: isErr, bit 4: healthCheck
     const pktLatencyMs = new Float32Array(MAX_PACKETS);
+    const pktToastText = new Array(MAX_PACKETS).fill(null);
 
     function activateSlot(slot) {
       if (pktActive[slot]) return;
@@ -2570,15 +2640,16 @@ export const LoadBalancerVisualizer = memo(function LoadBalancerVisualizer({ the
         if (portPt) {
           spawnPortRipple(portPt.x, portPt.y, rippleColor, nodeId === 'lb' ? 21 : 18);
         }
-        if (toastText && now - b.lastToast > 520 && serverNodeRefs.has(nodeId)) {
+        if (toastText && now - b.lastToast > 1050 && (serverNodeRefs.has(nodeId) || nodeId === 'lb')) {
           b.lastToast = now;
           const liveTop = getLiveNodeTopCenter(nodeId);
+          const isErrToast = rippleColor === '#ef4444';
           spawnMacroToast(
             liveTop.x,
-            liveTop.y - 38,
+            liveTop.y - (nodeId === 'lb' ? 44 : 38),
             toastText,
-            palette.toastOkBg,
-            palette.toastOkText
+            isErrToast ? palette.toastFailBg : palette.toastOkBg,
+            isErrToast ? palette.toastFailText : palette.toastOkText
           );
         }
       }
@@ -2597,7 +2668,7 @@ export const LoadBalancerVisualizer = memo(function LoadBalancerVisualizer({ the
       const hoverRate = 1 - Math.exp(-15 * dt);
 
       // Smooth hover & drag lift interpolation for every node
-      const allHoverIds = ['lb', ...STATE.clients.map((c) => c.id), ...STATE.servers.map((s) => s.id)];
+      const allHoverIds = ['lb', 'psu', ...STATE.clients.map((c) => c.id), ...STATE.servers.map((s) => s.id)];
       allHoverIds.forEach((nodeId) => {
         const isDragged = draggingNodeInfo && draggingNodeInfo.id === nodeId;
         const isHovered = hoveredNodeId === nodeId;
@@ -2702,6 +2773,7 @@ export const LoadBalancerVisualizer = memo(function LoadBalancerVisualizer({ the
       });
 
       // Decay active wire glow overlays removed — clean solid wires
+      refreshPsuHoverFn?.();
 
       if (lbNodeRef?.lbLights && currentLbOnline) {
         if (lbLightPulseAge > 0) {
@@ -2793,7 +2865,8 @@ export const LoadBalancerVisualizer = memo(function LoadBalancerVisualizer({ the
       ignoreHeadway = false,
       targetSrv = -1,
       flags = 0,
-      latencyMs = 0
+      latencyMs = 0,
+      toastText = null
     ) {
       const route = ROUTE_TABLES[routeIdx];
       if (!route) return false;
@@ -2819,6 +2892,7 @@ export const LoadBalancerVisualizer = memo(function LoadBalancerVisualizer({ the
       pktTargetSrv[slot] = targetSrv;
       pktFlags[slot] = flags;
       pktLatencyMs[slot] = latencyMs;
+      pktToastText[slot] = toastText;
 
       const pxPerSec = 290 * speedMultiplier;
       pktSpeed[slot] = pxPerSec / Math.max(route.totalLen, 1);
@@ -2865,15 +2939,6 @@ export const LoadBalancerVisualizer = memo(function LoadBalancerVisualizer({ the
       return dir * maxAvoid * 6.8;
     }
 
-    function hashClientKey(str) {
-      let h = 2166136261;
-      for (let i = 0; i < str.length; i++) {
-        h ^= str.charCodeAt(i);
-        h = Math.imul(h, 16777619);
-      }
-      return h >>> 0;
-    }
-
     function getActiveServerInFlight(srvIdx) {
       const targetRoute = serverRouteIndices[srvIdx];
       if (targetRoute === undefined) return 0;
@@ -2917,9 +2982,9 @@ export const LoadBalancerVisualizer = memo(function LoadBalancerVisualizer({ the
         lcLastPicked[pickedId] = lcTieCursor;
         return pick;
       } else {
-        const client = STATE.clients[clientIdx];
-        const clientKey = client?.ip || client?.label || `client-${clientIdx}`;
-        return healthy[hashClientKey(clientKey) % healthy.length];
+        const pick = healthy[rrCounter % healthy.length];
+        rrCounter++;
+        return pick;
       }
     }
 
@@ -2937,10 +3002,18 @@ export const LoadBalancerVisualizer = memo(function LoadBalancerVisualizer({ the
     }
 
     function refreshServerPillsUI() {
+      const st = useSimulationStore.getState();
+      const inHard = st.clusterMode === 'dummy' && Boolean(st.hardMode);
       STATE.servers.forEach((srv) => {
         const refs = serverNodeRefs.get(srv.id);
         if (!refs?.pill) return;
-        const pillKey = srv.healthy
+        const srvStoreId = srv.storeId || srv.id;
+        const isPlugged = inHard ? Boolean(st.hardModePlugged?.[srvStoreId]) : true;
+        const isLinked = inHard ? Boolean(st.hardModeConnected?.[srvStoreId] && st.hardModeWifi) : srv.healthy;
+        const isLit = inHard ? isPlugged : srv.healthy;
+        const pillKey = inHard
+          ? `H:${isPlugged ? 1 : 0}:${st.hardModeWifi ? 1 : 0}:${isLinked ? 1 : 0}:${srv.cpu}:${srv.totalRequests || 0}`
+          : srv.healthy
           ? `1:${srv.cpu}:${srv.totalRequests || 0}`
           : `0:${srv.status || 'offline'}:${srv.totalRequests || 0}`;
         if (srv._lastPillKey === pillKey) return;
@@ -2959,7 +3032,7 @@ export const LoadBalancerVisualizer = memo(function LoadBalancerVisualizer({ the
           isDarkWall,
         } = refs.pill;
 
-        if (!srv.healthy) {
+        if (!isLit) {
           const offVentFill = isDarkWall ? '#302026' : '#b5afa6';
           const offVentLip = 'rgba(255,200,200,0.14)';
           const offSocketLed = '#3a2229';
@@ -2973,7 +3046,7 @@ export const LoadBalancerVisualizer = memo(function LoadBalancerVisualizer({ the
             slot.setAttribute('fill', offVentFill);
             lip.setAttribute('stroke', offVentLip);
           });
-          cpuText.textContent = srv.status === 'failed' ? 'CRASHED' : 'OFFLINE';
+          cpuText.textContent = inHard ? 'UNPLUGGED' : (srv.status === 'failed' ? 'CRASHED' : 'OFFLINE');
           cpuText.setAttribute('fill', palette.pillOfflineText);
           reqText.textContent = `${srv.totalRequests || 0} req`;
           reqText.setAttribute('fill', palette.srvOffSubtitle || palette.pillOfflineText);
@@ -2984,8 +3057,8 @@ export const LoadBalancerVisualizer = memo(function LoadBalancerVisualizer({ the
           toggleBg.setAttribute('fill', palette.pillToggleOffRefresh);
           toggleText.textContent = 'OFF';
         } else {
-          const cpuVal = Math.max(0, Math.min(100, Math.round(srv.cpu || 0)));
-          const barColor = cpuVal > 78 ? '#fb7185' : cpuVal > 58 ? '#f59e0b' : '#4ade80';
+          const cpuVal = Math.max(0, Math.min(100, Math.round(inHard && !isLinked ? 8 : (srv.cpu || 0))));
+          const barColor = inHard && !isLinked ? '#eab308' : cpuVal > 78 ? '#fb7185' : cpuVal > 58 ? '#f59e0b' : '#4ade80';
           const totalLeds = ledSegments?.length || 7;
           const litCount = Math.max(1, Math.round((cpuVal / 100) * totalLeds));
           const onVentFill = isDarkWall ? '#1b479e' : '#7699cf';
@@ -2993,7 +3066,7 @@ export const LoadBalancerVisualizer = memo(function LoadBalancerVisualizer({ the
           const unlitLed = isDarkWall ? '#1e3259' : '#334155';
 
           ledSegments?.forEach((seg, sIdx) => {
-            const segColor = sIdx >= 6 ? '#fb7185' : sIdx >= 4 ? '#f59e0b' : '#4ade80';
+            const segColor = inHard && !isLinked ? '#facc15' : sIdx >= 6 ? '#fb7185' : sIdx >= 4 ? '#f59e0b' : '#4ade80';
             seg.setAttribute('fill', sIdx < litCount ? segColor : unlitLed);
           });
           leftVentSlots?.forEach(({ slot, lip }) => {
@@ -3005,21 +3078,25 @@ export const LoadBalancerVisualizer = memo(function LoadBalancerVisualizer({ the
             lip.setAttribute('stroke', onVentLip);
           });
 
-          cpuText.textContent = `${cpuVal}%`;
+          cpuText.textContent = inHard && !isLinked ? (st.hardModeWifi ? 'RUN CLI' : 'NO WIFI') : `${cpuVal}%`;
           cpuText.setAttribute('fill', palette.srvTitle);
           reqText.textContent = `${srv.totalRequests || 0} req`;
           reqText.setAttribute('fill', palette.srvSubtitle || palette.srvTitle);
           gearPath.setAttribute('fill', palette.srvSubtitle || palette.srvTitle);
           gearHole?.setAttribute('fill', isDarkWall ? '#274787' : '#8eb1e6');
-          gearPath.classList.remove('svg-gear-paused');
+          if (inHard && !isLinked) {
+            gearPath.classList.add('svg-gear-paused');
+          } else {
+            gearPath.classList.remove('svg-gear-paused');
+          }
 
           if (signalBars?.length >= 2) {
             signalBars[0].setAttribute('fill', barColor);
-            signalBars[1].setAttribute('fill', cpuVal >= 45 ? '#fbbf24' : '#38bdf8');
+            signalBars[1].setAttribute('fill', inHard && !isLinked ? '#f59e0b' : cpuVal >= 45 ? '#fbbf24' : '#38bdf8');
           }
 
-          toggleBg.setAttribute('fill', palette.pillToggleOn);
-          toggleText.textContent = 'ON';
+          toggleBg.setAttribute('fill', inHard && !isLinked ? '#fde047' : palette.pillToggleOn);
+          toggleText.textContent = inHard && !isLinked ? 'PWR' : 'ON';
         }
       });
     }
@@ -3061,72 +3138,86 @@ export const LoadBalancerVisualizer = memo(function LoadBalancerVisualizer({ the
       if (btnAddServerRef.current) btnAddServerRef.current.disabled = nS >= 5;
     }
 
+    function applyServerVisualState(srv, isLit, wireMode = isLit ? 'active' : 'off') {
+      const refs = serverNodeRefs.get(srv.id);
+      if (!refs) return;
+      refs.block.topPath.setAttribute('fill', isLit ? 'url(#srv-top-grad)' : 'url(#srv-off-top-grad)');
+      refs.block.wallPath.setAttribute('fill', isLit ? 'url(#srv-wall-grad)' : 'url(#srv-off-wall-grad)');
+      const nextBlockStroke = isLit ? palette.srvStroke : palette.srvOffStroke;
+      refs.block.topPath.setAttribute('stroke', nextBlockStroke);
+      refs.block.wallPath.setAttribute('stroke', nextBlockStroke);
+
+      const nextTitleColor = isLit ? palette.srvTitle : palette.srvOffTitle;
+      const nextSubColor = isLit ? (palette.srvSubtitle || palette.srvTitle) : (palette.srvOffSubtitle || palette.srvOffTitle);
+      refs.block.t1?.setAttribute('fill', nextTitleColor);
+      refs.block.t2?.setAttribute('fill', nextTitleColor);
+      refs.block.subEl?.setAttribute('fill', nextSubColor);
+
+      const nextRackFill = isLit ? palette.srvRackFill : palette.srvOffRackFill;
+      const nextRackStroke = isLit ? palette.srvRackStroke : palette.srvOffRackStroke;
+      refs.block.rackBoxes?.forEach((box) => {
+        box.setAttribute('fill', nextRackFill);
+        box.setAttribute('stroke', nextRackStroke);
+      });
+      refs.block.rackLines?.forEach((line) => {
+        line.setAttribute('stroke', nextRackStroke);
+      });
+
+      if (refs.block.led1 && refs.block.led2) {
+        const ledCol = !isLit ? palette.srvLedOffline : wireMode === 'pwr' ? '#facc15' : palette.srvLedIdle;
+        refs.block.led1.setAttribute('fill', ledCol);
+        refs.block.led2.setAttribute('fill', ledCol);
+      }
+
+      if (refs.wireRefs) {
+        const strokeCol =
+          wireMode === 'active'
+            ? palette.wireActive
+            : wireMode === 'pwr'
+            ? '#d97706'
+            : palette.wireOffline;
+        refs.wireRefs.wirePath.setAttribute('stroke', strokeCol);
+        if (wireMode === 'active') {
+          refs.wireRefs.wirePath.removeAttribute('stroke-dasharray');
+        } else {
+          refs.wireRefs.wirePath.setAttribute('stroke-dasharray', '7 6');
+        }
+        refs.wireRefs.arrowEnd.setAttribute('fill', strokeCol);
+        refs.wireRefs.ringEnd.setAttribute('stroke', strokeCol);
+        refs.wireRefs.arrowStart.setAttribute('fill', strokeCol);
+        refs.wireRefs.ringStart.setAttribute('stroke', strokeCol);
+      }
+    }
+
     function toggleServerHealth(srvIdx, forceState = undefined) {
       const srv = STATE.servers[srvIdx];
       if (!srv) return;
+      const st = useSimulationStore.getState();
       // In Live Azure mode, only authoritative health telemetry (forceState boolean) may change VM health.
-      if (typeof forceState !== 'boolean' && useSimulationStore.getState().clusterMode === 'live') {
+      if (typeof forceState !== 'boolean' && st.clusterMode === 'live') {
         return;
       }
       srv.healthy = typeof forceState === 'boolean' ? forceState : !srv.healthy;
       if (IS_LIVE_BACKEND && typeof forceState !== 'boolean') {
-        useSimulationStore.getState().toggleServerStatus(srv.storeId || srv.id);
+        st.toggleServerStatus(srv.storeId || srv.id);
       }
 
-      const refs = serverNodeRefs.get(srv.id);
-      if (refs) {
-        refs.block.topPath.setAttribute('fill', srv.healthy ? 'url(#srv-top-grad)' : 'url(#srv-off-top-grad)');
-        refs.block.wallPath.setAttribute('fill', srv.healthy ? 'url(#srv-wall-grad)' : 'url(#srv-off-wall-grad)');
-        const nextBlockStroke = srv.healthy ? palette.srvStroke : palette.srvOffStroke;
-        refs.block.topPath.setAttribute('stroke', nextBlockStroke);
-        refs.block.wallPath.setAttribute('stroke', nextBlockStroke);
-
-        const nextTitleColor = srv.healthy ? palette.srvTitle : palette.srvOffTitle;
-        const nextSubColor = srv.healthy ? (palette.srvSubtitle || palette.srvTitle) : (palette.srvOffSubtitle || palette.srvOffTitle);
-        refs.block.t1?.setAttribute('fill', nextTitleColor);
-        refs.block.t2?.setAttribute('fill', nextTitleColor);
-        refs.block.subEl?.setAttribute('fill', nextSubColor);
-
-        const nextRackFill = srv.healthy ? palette.srvRackFill : palette.srvOffRackFill;
-        const nextRackStroke = srv.healthy ? palette.srvRackStroke : palette.srvOffRackStroke;
-        refs.block.rackBoxes?.forEach((box) => {
-          box.setAttribute('fill', nextRackFill);
-          box.setAttribute('stroke', nextRackStroke);
-        });
-        refs.block.rackLines?.forEach((line) => {
-          line.setAttribute('stroke', nextRackStroke);
-        });
-
-        if (refs.block.led1 && refs.block.led2) {
-          const ledCol = srv.healthy ? palette.srvLedIdle : palette.srvLedOffline;
-          refs.block.led1.setAttribute('fill', ledCol);
-          refs.block.led2.setAttribute('fill', ledCol);
+      const inHard = st.clusterMode === 'dummy' && Boolean(st.hardMode);
+      if (!inHard) {
+        applyServerVisualState(srv, srv.healthy, srv.healthy ? 'active' : 'off');
+        const refs = serverNodeRefs.get(srv.id);
+        if (refs) {
+          spawnIsometricFloorWave(srv.u, srv.v, srv.healthy ? palette.floorWaveOnline : palette.floorWaveOffline);
+          const failLabel = srv.status === 'failed' ? 'CRASHED • FAILOVER' : 'FAILOVER • REROUTING';
+          const liveSrvTop = getLiveNodeTopCenter(srv.id);
+          spawnMacroToast(
+            liveSrvTop.x,
+            liveSrvTop.y - 42,
+            srv.healthy ? `${srv.name.toUpperCase()} ONLINE` : failLabel,
+            srv.healthy ? palette.toastOkBg : palette.toastFailBg,
+            srv.healthy ? palette.toastOkText : palette.toastFailText
+          );
         }
-
-        if (refs.wireRefs) {
-          const strokeCol = srv.healthy ? palette.wireActive : palette.wireOffline;
-          refs.wireRefs.wirePath.setAttribute('stroke', strokeCol);
-          if (srv.healthy) {
-            refs.wireRefs.wirePath.removeAttribute('stroke-dasharray');
-          } else {
-            refs.wireRefs.wirePath.setAttribute('stroke-dasharray', '7 6');
-          }
-          refs.wireRefs.arrowEnd.setAttribute('fill', strokeCol);
-          refs.wireRefs.ringEnd.setAttribute('stroke', strokeCol);
-          refs.wireRefs.arrowStart.setAttribute('fill', strokeCol);
-          refs.wireRefs.ringStart.setAttribute('stroke', strokeCol);
-        }
-
-        spawnIsometricFloorWave(srv.u, srv.v, srv.healthy ? palette.floorWaveOnline : palette.floorWaveOffline);
-        const failLabel = srv.status === 'failed' ? 'CRASHED • FAILOVER' : 'FAILOVER • REROUTING';
-        const liveSrvTop = getLiveNodeTopCenter(srv.id);
-        spawnMacroToast(
-          liveSrvTop.x,
-          liveSrvTop.y - 42,
-          srv.healthy ? `${srv.name.toUpperCase()} ONLINE` : failLabel,
-          srv.healthy ? palette.toastOkBg : palette.toastFailBg,
-          srv.healthy ? palette.toastOkText : palette.toastFailText
-        );
       }
 
       if (!srv.healthy) {
@@ -3241,7 +3332,7 @@ export const LoadBalancerVisualizer = memo(function LoadBalancerVisualizer({ the
     }
 
     function cycleAlgorithm() {
-      const storeAlgos = ['ROUND_ROBIN', 'LEAST_CONNECTIONS', 'IP_HASH'];
+      const storeAlgos = ['ROUND_ROBIN', 'LEAST_CONNECTIONS'];
       currentAlgoIdx = (currentAlgoIdx + 1) % ALGORITHMS.length;
       applyAlgorithmName(ALGORITHMS[currentAlgoIdx]);
       if (IS_LIVE_BACKEND) {
@@ -3353,6 +3444,17 @@ export const LoadBalancerVisualizer = memo(function LoadBalancerVisualizer({ the
           <stop offset="0%" stop-color="${palette.lapLid0}"/>
           <stop offset="25%" stop-color="${palette.lapLid25}"/>
           <stop offset="100%" stop-color="${palette.lapLid100}"/>
+        </linearGradient>
+
+        <linearGradient id="psu-top-grad" x1="0%" y1="0%" x2="100%" y2="100%">
+          <stop offset="0%" stop-color="#30374a"/>
+          <stop offset="100%" stop-color="#1e2433"/>
+        </linearGradient>
+        <linearGradient id="psu-wall-grad" x1="0%" y1="0%" x2="100%" y2="0%">
+          <stop offset="0%" stop-color="#1d2332"/>
+          <stop offset="48%" stop-color="#161b27"/>
+          <stop offset="54%" stop-color="#121620"/>
+          <stop offset="100%" stop-color="#0d1018"/>
         </linearGradient>
       `;
       svgEl.appendChild(defs);
@@ -3469,6 +3571,8 @@ export const LoadBalancerVisualizer = memo(function LoadBalancerVisualizer({ the
           return [iso(startU, startV), iso(turnU, startV), iso(turnU, endV), iso(endU, endV)];
         }
       };
+
+      let lastHardSyncKey = '';
 
       const updateDockElement = (dock, tipPt, fromPt) => {
         const angle = Math.atan2(tipPt.y - fromPt.y, tipPt.x - fromPt.x) * (180 / Math.PI);
@@ -3620,9 +3724,475 @@ export const LoadBalancerVisualizer = memo(function LoadBalancerVisualizer({ the
         updateDockElement(w.startDock, pts2D[0], pts2D[1]);
       };
 
+      let syncHardMode3D = (st) => {
+        if (!st) return;
+        const inHard = st.clusterMode === 'dummy' && Boolean(st.hardMode);
+        const syncKey = inHard
+          ? `1:${st.hardModeWifi ? 1 : 0}:${JSON.stringify(st.hardModePlugged)}:${JSON.stringify(st.hardModeConnected)}:${st.algorithm}`
+          : `0:${st.clusterMode}`;
+        if (syncKey === lastHardSyncKey) return;
+        lastHardSyncKey = syncKey;
+
+        STATE.clients.forEach((c) => {
+          if (c._wireRefs) {
+            const down = inHard && !st.hardModeWifi;
+            const col = down ? palette.wireOffline : c.dashed ? palette.wireDashed : palette.wireActive;
+            c._wireRefs.wirePath.setAttribute('stroke', col);
+            if (down || c.dashed) {
+              c._wireRefs.wirePath.setAttribute('stroke-dasharray', '7 6');
+            } else {
+              c._wireRefs.wirePath.removeAttribute('stroke-dasharray');
+            }
+          }
+        });
+
+        if (inHard) {
+          const lbPlugged = Boolean(st.hardModePlugged?.lb);
+          if (lbPlugged !== currentLbOnline) {
+            setLoadBalancerOnline(lbPlugged, false);
+          }
+          STATE.servers.forEach((srv) => {
+            const sid = srv.storeId || srv.id;
+            const plugged = Boolean(st.hardModePlugged?.[sid]);
+            const linked = Boolean(plugged && st.hardModeConnected?.[sid] && st.hardModeWifi);
+            applyServerVisualState(srv, plugged, linked ? 'active' : plugged ? 'pwr' : 'off');
+          });
+          if (lbNodeRef?.subEl) {
+            lbNodeRef.subEl.textContent = !st.hardModePlugged?.lb
+              ? 'UNPLUGGED'
+              : !st.hardModeWifi
+              ? 'NEED WIFI'
+              : ALGORITHMS[currentAlgoIdx];
+          }
+        } else {
+          const liveOnline = st.clusterMode === 'live' ? Boolean(st.lbOnline) : true;
+          if (liveOnline !== currentLbOnline) {
+            setLoadBalancerOnline(liveOnline, false);
+          }
+          STATE.servers.forEach((srv) => {
+            applyServerVisualState(srv, srv.healthy, srv.healthy ? 'active' : 'off');
+          });
+          if (lbNodeRef?.subEl && currentLbOnline) {
+            lbNodeRef.subEl.textContent = ALGORITHMS[currentAlgoIdx];
+          }
+        }
+        refreshServerPillsUI();
+      };
+      syncHardMode3DFn = syncHardMode3D;
+
+      // =========================================================================
+      // HARD MODE: NATIVE 2.5D ISOMETRIC POWER SUPPLY & CLEAN POWER CABLES
+      // =========================================================================
+      const savedPsu = persistedNodeCoords.get('psu');
+      const psuNode = {
+        id: 'psu',
+        u: savedPsu ? savedPsu.u : 6.6,
+        v: savedPsu ? savedPsu.v : 0.7,
+        halfSize: 1.18,
+        cornerR: 0.34,
+        height: 46,
+      };
+      const psuWiresG = createSVG('g', { id: 'layer-psu-wires', display: 'none' });
+      wiresG.appendChild(psuWiresG);
+
+      const psuBlock = createIsoDiamondBlockSVG({
+        id: 'node-psu',
+        u: psuNode.u,
+        v: psuNode.v,
+        halfSize: psuNode.halfSize,
+        cornerR: psuNode.cornerR,
+        height: psuNode.height,
+        topGradId: 'psu-top-grad',
+        wallGradId: 'psu-wall-grad',
+        iconType: 'psu',
+        title1: 'POWER SUPPLY',
+        title2: '',
+        subtitle: '650W • 4-CH PSU',
+        palette,
+      });
+      psuBlock.shadowPath.setAttribute('display', 'none');
+      psuBlock.group.setAttribute('display', 'none');
+      shadowsG.appendChild(psuBlock.shadowPath);
+      blocksG.appendChild(psuBlock.group);
+
+      const PSU_CHANNELS = [
+        { slotIdx: 0, getTargetId: () => 'lb', getTargetNode: () => lb, label: 'LB CORE', accent: '#f59e0b' },
+        { slotIdx: 1, getTargetId: () => STATE.servers[2]?.storeId || 'dummy-3', getTargetNode: () => STATE.servers[2], label: 'VM C', accent: '#f59e0b' },
+        { slotIdx: 2, getTargetId: () => STATE.servers[1]?.storeId || 'dummy-2', getTargetNode: () => STATE.servers[1], label: 'VM B', accent: '#f59e0b' },
+        { slotIdx: 3, getTargetId: () => STATE.servers[0]?.storeId || 'dummy-1', getTargetNode: () => STATE.servers[0], label: 'VM A', accent: '#f59e0b' },
+      ];
+
+      const getNodeVerticalDy = (nid) => {
+        if (!nid) return 0;
+        const b = nodeBounces.get(nid);
+        const hv = nodeHovers.get(nid);
+        return (b ? b.offset : 0) + (hv ? hv.lift : 0);
+      };
+
+      const wallSocketRefs = [];
+      const createWallPowerSocketSVG = (anchorPt, skewDeg, channel) => {
+        const g = createSVG('g', {
+          transform: `translate(${anchorPt.x.toFixed(2)}, ${anchorPt.y.toFixed(2)}) skewY(${skewDeg})`,
+          display: 'none',
+          style: 'cursor:pointer',
+        });
+        // Fixed recessed chassis AC socket bezel
+        g.appendChild(
+          createSVG('rect', {
+            x: -9.5,
+            y: -5.5,
+            width: 19,
+            height: 11,
+            rx: 2.6,
+            fill: '#07090e',
+            stroke: '#334155',
+            'stroke-width': '1.2',
+          })
+        );
+        // Inner socket cavity
+        g.appendChild(
+          createSVG('rect', {
+            x: -7.5,
+            y: -4,
+            width: 15,
+            height: 8,
+            rx: 1.8,
+            fill: '#0d111a',
+          })
+        );
+        // Downward strain-relief neck (meets floor cord cleanly)
+        const neck = createSVG('rect', {
+          x: -2.6,
+          y: 2.5,
+          width: 5.2,
+          height: 6.5,
+          rx: 1.6,
+          fill: '#141821',
+          stroke: '#07090d',
+          'stroke-width': '1.2',
+        });
+        // Seated molded right-angle plug cap inside socket
+        const plugBody = createSVG('rect', {
+          x: -6.2,
+          y: -3.6,
+          width: 12.4,
+          height: 7.4,
+          rx: 2,
+          fill: '#1b202d',
+          stroke: '#07090d',
+          'stroke-width': '1.3',
+        });
+        const led = createSVG('circle', {
+          cx: 2.8,
+          cy: 0.1,
+          r: 1.6,
+          fill: '#f43f5e',
+        });
+        const hitRect = createSVG('rect', {
+          x: -13,
+          y: -9,
+          width: 26,
+          height: 22,
+          fill: 'transparent',
+        });
+        g.appendChild(neck);
+        g.appendChild(plugBody);
+        g.appendChild(led);
+        g.appendChild(hitRect);
+
+        g.addEventListener('pointerdown', (e) => e.stopPropagation());
+        g.addEventListener('click', (e) => {
+          e.stopPropagation();
+          const st = useSimulationStore.getState();
+          const tid = channel.getTargetId();
+          const snapped = st.toggleHardModePlug(tid);
+          playPlugSnap(snapped);
+          const tn = channel.getTargetNode();
+          if (tn) {
+            spawnIsometricFloorWave(tn.u, tn.v, snapped ? '#f59e0b' : palette.floorWaveOffline);
+          }
+          const liveTop = getLiveNodeTopCenter(tid === 'lb' ? 'lb' : tn?.id);
+          spawnMacroToast(
+            liveTop.x,
+            liveTop.y - 36,
+            snapped ? `${channel.label} POWERED ON` : `${channel.label} POWER OFF`,
+            snapped ? palette.toastOkBg : palette.toastFailBg,
+            snapped ? palette.toastOkText : palette.toastFailText
+          );
+        });
+
+        const ref = { group: g, plugBody, neck, led, channel };
+        wallSocketRefs.push(ref);
+        return ref;
+      };
+
+      // Mount PSU output sockets onto PSU's front-left (+v) wall inside psuBlock.bounceG
+      const PSU_WALL_Z = 9.5;
+      const PSU_SOCKET_SLOTS = {
+        1: { uOff: -0.52, z: PSU_WALL_Z },
+        2: { uOff: -0.04, z: PSU_WALL_Z },
+        3: { uOff: 0.44, z: PSU_WALL_Z },
+      };
+      [1, 2, 3].forEach((sIdx) => {
+        const spec = PSU_SOCKET_SLOTS[sIdx];
+        const ch = PSU_CHANNELS[sIdx];
+        const anchor = iso(psuNode.u + spec.uOff, psuNode.v + psuNode.halfSize, spec.z);
+        const sock = createWallPowerSocketSVG(anchor, 26.565, ch);
+        psuBlock.bounceG.appendChild(sock.group);
+      });
+
+      // Dedicated non-crossing isometric perimeter power-harness routing from wall sockets to wall sockets
+      const buildPsuCablePts2D = (slotIdx) => {
+        const pu = psuNode.u;
+        const pv = psuNode.v;
+        const ph = psuNode.halfSize;
+        const srvs = STATE.servers;
+        const s0 = srvs[0];
+        const s1 = srvs[1];
+        const s2 = srvs[2];
+        const maxFrontV = srvs.reduce((m, s) => Math.max(m, s.v + (s.halfSize || 1.38)), 7.23);
+        const psuDy = getNodeVerticalDy('psu');
+
+        let startPt;
+        let approachStartUV;
+        let laneUVPts = [];
+        let approachEndUV;
+        let endPt;
+        let targetNodeId = 'lb';
+
+        if (slotIdx === 0) {
+          targetNodeId = 'lb';
+          const lbH = lb.halfSize || 1.62;
+          const sockU = lb.u + lbH;
+          const sockV = lb.v - 0.30;
+          const endRaw = iso(sockU, sockV, 13.5);
+          const startRaw = iso(pu - ph + 0.08, pv - 0.25, 4);
+          startPt = { x: startRaw.x, y: startRaw.y + psuDy };
+          endPt = { x: endRaw.x, y: endRaw.y + 6.5 + getNodeVerticalDy('lb') };
+          approachStartUV = { u: pu - ph - 0.45, v: pv - 0.25 };
+          approachEndUV = { u: sockU + 0.45, v: sockV };
+          const midU = (approachStartUV.u + approachEndUV.u) * 0.5;
+          laneUVPts =
+            Math.abs(approachStartUV.v - approachEndUV.v) < 0.08
+              ? []
+              : [
+                  { u: midU, v: approachStartUV.v },
+                  { u: midU, v: approachEndUV.v },
+                ];
+        } else if (slotIdx === 1 && s2) {
+          targetNodeId = s2.id;
+          const spec = PSU_SOCKET_SLOTS[1];
+          const sH = s2.halfSize || 1.38;
+          const startRaw = iso(pu + spec.uOff, pv + ph, spec.z);
+          const endSockU = s2.u + sH;
+          const endSockV = s2.v - 0.48;
+          const endRaw = iso(endSockU, endSockV, 11.5);
+          startPt = { x: startRaw.x, y: startRaw.y + 6.5 + psuDy };
+          endPt = { x: endRaw.x, y: endRaw.y + 6.5 + getNodeVerticalDy(s2.id) };
+          approachStartUV = { u: pu + spec.uOff, v: pv + ph + 0.45 };
+          approachEndUV = { u: endSockU + 0.48, v: endSockV };
+          laneUVPts =
+            approachStartUV.u > approachEndUV.u + 0.1
+              ? [{ u: approachStartUV.u, v: approachEndUV.v }]
+              : [
+                  { u: approachStartUV.u, v: maxFrontV + 0.55 },
+                  { u: approachEndUV.u, v: maxFrontV + 0.55 },
+                ];
+        } else if (slotIdx === 2 && s1) {
+          targetNodeId = s1.id;
+          const spec = PSU_SOCKET_SLOTS[2];
+          const sH = s1.halfSize || 1.38;
+          const startRaw = iso(pu + spec.uOff, pv + ph, spec.z);
+          const endSockU = s1.u - 0.05;
+          const endSockV = s1.v + sH;
+          const endRaw = iso(endSockU, endSockV, 11.5);
+          startPt = { x: startRaw.x, y: startRaw.y + 6.5 + psuDy };
+          endPt = { x: endRaw.x, y: endRaw.y + 6.5 + getNodeVerticalDy(s1.id) };
+          const laneV = maxFrontV + 0.85;
+          approachStartUV = { u: pu + spec.uOff, v: pv + ph + 0.45 };
+          approachEndUV = { u: endSockU, v: endSockV + 0.45 };
+          laneUVPts = [
+            { u: pu + spec.uOff, v: laneV },
+            { u: endSockU, v: laneV },
+          ];
+        } else if (slotIdx === 3 && s0) {
+          targetNodeId = s0.id;
+          const spec = PSU_SOCKET_SLOTS[3];
+          const sH = s0.halfSize || 1.38;
+          const startRaw = iso(pu + spec.uOff, pv + ph, spec.z);
+          const endSockU = s0.u - 0.05;
+          const endSockV = s0.v + sH;
+          const endRaw = iso(endSockU, endSockV, 11.5);
+          startPt = { x: startRaw.x, y: startRaw.y + 6.5 + psuDy };
+          endPt = { x: endRaw.x, y: endRaw.y + 6.5 + getNodeVerticalDy(s0.id) };
+          const laneV = maxFrontV + 1.3;
+          approachStartUV = { u: pu + spec.uOff, v: pv + ph + 0.45 };
+          approachEndUV = { u: endSockU, v: endSockV + 0.45 };
+          laneUVPts = [
+            { u: pu + spec.uOff, v: laneV },
+            { u: endSockU, v: laneV },
+          ];
+        } else {
+          const sR = iso(pu, pv + ph, 10);
+          const eR = iso(lb.u + 1.62, lb.v, 10);
+          startPt = { x: sR.x, y: sR.y + psuDy };
+          endPt = { x: eR.x, y: eR.y + getNodeVerticalDy(targetNodeId) };
+          approachStartUV = { u: pu, v: pv + ph + 0.5 };
+          approachEndUV = { u: lb.u + 2.1, v: lb.v };
+        }
+
+        const rawPts = [
+          startPt,
+          iso(approachStartUV.u, approachStartUV.v, 0),
+          ...laneUVPts.map((pt) => iso(pt.u, pt.v, 0)),
+          iso(approachEndUV.u, approachEndUV.v, 0),
+          endPt,
+        ];
+
+        const deduped = [rawPts[0]];
+        for (let i = 1; i < rawPts.length; i++) {
+          const prev = deduped[deduped.length - 1];
+          if (Math.hypot(rawPts[i].x - prev.x, rawPts[i].y - prev.y) > 4) {
+            deduped.push(rawPts[i]);
+          }
+        }
+        return deduped.length >= 2 ? deduped : [rawPts[0], rawPts[rawPts.length - 1]];
+      };
+
+      const psuWires = PSU_CHANNELS.map((ch) => {
+        const pts2D = buildPsuCablePts2D(ch.slotIdx);
+        const routeData = buildRounded2DPathAndTable(pts2D, 18);
+        const outerPath = createSVG('path', {
+          d: routeData.svgPath,
+          fill: 'none',
+          stroke: '#090b10',
+          'stroke-width': '7.2',
+          'stroke-linecap': 'round',
+          'stroke-linejoin': 'round',
+        });
+        const corePath = createSVG('path', {
+          d: routeData.svgPath,
+          fill: 'none',
+          stroke: '#272e3f',
+          'stroke-width': '2.6',
+          'stroke-linecap': 'round',
+          'stroke-linejoin': 'round',
+        });
+        const hitPath = createSVG('path', {
+          d: routeData.svgPath,
+          fill: 'none',
+          stroke: 'transparent',
+          'stroke-width': '18',
+          style: 'cursor:pointer',
+        });
+
+        psuWiresG.appendChild(outerPath);
+        psuWiresG.appendChild(corePath);
+        psuWiresG.appendChild(hitPath);
+
+        const onToggleWire = (e) => {
+          e.stopPropagation();
+          const st = useSimulationStore.getState();
+          const tid = ch.getTargetId();
+          const snapped = st.toggleHardModePlug(tid);
+          playPlugSnap(snapped);
+          const tn = ch.getTargetNode();
+          if (tn) {
+            spawnIsometricFloorWave(tn.u, tn.v, snapped ? ch.accent : palette.floorWaveOffline);
+          }
+          const liveTop = getLiveNodeTopCenter(tid === 'lb' ? 'lb' : tn?.id);
+          spawnMacroToast(
+            liveTop.x,
+            liveTop.y - 36,
+            snapped ? `${ch.label} POWERED ON` : `${ch.label} POWER OFF`,
+            snapped ? palette.toastOkBg : palette.toastFailBg,
+            snapped ? palette.toastOkText : palette.toastFailText
+          );
+        };
+
+        hitPath.addEventListener('pointerdown', (e) => e.stopPropagation());
+        hitPath.addEventListener('click', onToggleWire);
+
+        return { ch, outerPath, corePath, hitPath };
+      });
+
+      const refreshPsuWires = () => {
+        psuWires.forEach((pw) => {
+          const tn = pw.ch.getTargetNode();
+          if (!tn) return;
+          const pts2D = buildPsuCablePts2D(pw.ch.slotIdx);
+          const nextRoute = buildRounded2DPathAndTable(pts2D, 18);
+          pw.outerPath.setAttribute('d', nextRoute.svgPath);
+          pw.corePath.setAttribute('d', nextRoute.svgPath);
+          pw.hitPath.setAttribute('d', nextRoute.svgPath);
+        });
+      };
+
+      let lastPsuHoverKey = '';
+      refreshPsuHoverFn = () => {
+        if (psuWiresG.getAttribute('display') === 'none') return;
+        const psuDy = getNodeVerticalDy('psu');
+        const psuDyKey = psuDy.toFixed(2);
+        if (psuBlock._lastDy !== psuDyKey) {
+          psuBlock._lastDy = psuDyKey;
+          psuBlock.bounceG.setAttribute('transform', `translate(0, ${psuDyKey})`);
+        }
+        const hvPsu = nodeHovers.get('psu');
+        const psuHaloKey = (hvPsu ? hvPsu.glow * 0.55 : 0).toFixed(2);
+        if (psuBlock._lastHalo !== psuHaloKey) {
+          psuBlock._lastHalo = psuHaloKey;
+          psuBlock.haloRing.setAttribute('opacity', psuHaloKey);
+        }
+        const key = [
+          psuDyKey,
+          getNodeVerticalDy('lb').toFixed(2),
+          ...STATE.servers.map((s) => getNodeVerticalDy(s.id).toFixed(2)),
+        ].join('|');
+        if (key !== lastPsuHoverKey) {
+          lastPsuHoverKey = key;
+          refreshPsuWires();
+        }
+      };
+
+      const baseSyncHardMode3D = syncHardMode3D;
+      syncHardMode3D = (st) => {
+        baseSyncHardMode3D(st);
+        const inHard = Boolean(st && st.clusterMode === 'dummy' && st.hardMode);
+        psuBlock.shadowPath.setAttribute('display', inHard ? 'inline' : 'none');
+        psuBlock.group.setAttribute('display', inHard ? 'inline' : 'none');
+        psuWiresG.setAttribute('display', inHard ? 'inline' : 'none');
+        wallSocketRefs.forEach((ws) => {
+          ws.group.setAttribute('display', inHard ? 'inline' : 'none');
+          if (!inHard) return;
+          const tid = ws.channel.getTargetId();
+          const plugged = Boolean(st.hardModePlugged?.[tid]);
+          const linked =
+            tid === 'lb'
+              ? Boolean(plugged && st.hardModeWifi)
+              : Boolean(plugged && st.hardModeConnected?.[tid] && st.hardModeWifi);
+          const ledCol = linked ? '#4ade80' : plugged ? '#fbbf24' : '#f43f5e';
+          ws.led.setAttribute('fill', ledCol);
+          ws.plugBody.setAttribute('stroke', linked ? '#166534' : plugged ? '#92400e' : '#07090d');
+        });
+        if (inHard) {
+          const pluggedCnt = Object.values(st.hardModePlugged || {}).filter(Boolean).length;
+          if (psuBlock.subEl) {
+            psuBlock.subEl.textContent = pluggedCnt === 4 ? '650W • 4/4 ACTIVE' : `650W • ${pluggedCnt}/4 OUT`;
+          }
+          psuWires.forEach((pw) => {
+            const tid = pw.ch.getTargetId();
+            const plugged = Boolean(st.hardModePlugged?.[tid]);
+            pw.corePath.setAttribute('stroke', plugged ? '#f59e0b' : '#272e3f');
+          });
+          refreshPsuWires();
+        }
+      };
+      syncHardMode3DFn = syncHardMode3D;
+
       const refreshAllWires = () => {
         STATE.clients.forEach(refreshClientWire);
         STATE.servers.forEach(refreshServerWire);
+        refreshPsuWires();
       };
 
       for (let i = 0; i < SVG_RIPPLE_POOL_SIZE; i++) {
@@ -3761,6 +4331,11 @@ export const LoadBalancerVisualizer = memo(function LoadBalancerVisualizer({ the
         });
         clientPill.group._baseTransform = clientPill.group.getAttribute('transform') || '';
         clientPill.group.addEventListener('click', () => {
+          const st = useSimulationStore.getState();
+          if (st.clusterMode === 'dummy' && st.hardMode) {
+            st.setHardModeTerminal(true, 'client');
+            return;
+          }
           spawnPacket(clientRouteIndices[idx], client.dashed ? 2 : 0, 1, 1.0, idx);
         });
         pillsG.appendChild(clientPill.group);
@@ -3771,7 +4346,14 @@ export const LoadBalancerVisualizer = memo(function LoadBalancerVisualizer({ the
           shadowEl: laptopObj.shadowPath,
           pillEl: clientPill.group,
           onMove: () => refreshClientWire(client),
-          onClick: () => spawnPacket(clientRouteIndices[idx], client.dashed ? 2 : 0, 1, 1.0, idx),
+          onClick: () => {
+            const st = useSimulationStore.getState();
+            if (st.clusterMode === 'dummy' && st.hardMode) {
+              st.setHardModeTerminal(true, 'client');
+              return;
+            }
+            spawnPacket(clientRouteIndices[idx], client.dashed ? 2 : 0, 1, 1.0, idx);
+          },
         });
 
         clientNodeRefs.set(client.id, { laptop: laptopObj, pill: clientPill });
@@ -3794,6 +4376,12 @@ export const LoadBalancerVisualizer = memo(function LoadBalancerVisualizer({ the
       });
       shadowsG.appendChild(lbNodeRef.shadowPath);
       blocksG.appendChild(lbNodeRef.group);
+
+      // Fixed AC wall socket on Load Balancer's front-right (+u) face (moves 1:1 with bounceG)
+      const lbSockAnchor = iso(lb.u + lb.halfSize, lb.v - 0.30, 13.5);
+      const lbWallSocket = createWallPowerSocketSVG(lbSockAnchor, -26.565, PSU_CHANNELS[0]);
+      lbNodeRef.bounceG.appendChild(lbWallSocket.group);
+
       makeNodeInteractive({
         nodeObj: lb,
         groupEl: lbNodeRef.group,
@@ -3801,8 +4389,13 @@ export const LoadBalancerVisualizer = memo(function LoadBalancerVisualizer({ the
         pillEl: null,
         onMove: refreshAllWires,
         onClick: () => {
+          const st = useSimulationStore.getState();
+          if (st.clusterMode === 'dummy' && st.hardMode) {
+            st.setHardModeTerminal(true, 'lb');
+            return;
+          }
           if (IS_LIVE_BACKEND) {
-            useSimulationStore.getState().toggleSimulation();
+            st.toggleSimulation();
           } else {
             togglePause();
           }
@@ -3834,14 +4427,32 @@ export const LoadBalancerVisualizer = memo(function LoadBalancerVisualizer({ the
         shadowsG.appendChild(srvBlock.shadowPath);
         blocksG.appendChild(srvBlock.group);
 
+        // Fixed AC wall socket mounted on each Server's visible wall (moves 1:1 with bounceG)
+        const srvPsuChannelIdx = idx === 2 ? 1 : idx === 1 ? 2 : 3;
+        const srvSockAnchor =
+          idx === 2
+            ? iso(srv.u + srv.halfSize, srv.v - 0.48, 11.5)
+            : iso(srv.u - 0.05, srv.v + srv.halfSize, 11.5);
+        const srvSockSkew = idx === 2 ? -26.565 : 26.565;
+        const srvWallSocket = createWallPowerSocketSVG(srvSockAnchor, srvSockSkew, PSU_CHANNELS[srvPsuChannelIdx]);
+        srvBlock.bounceG.appendChild(srvWallSocket.group);
+
         makeNodeInteractive({
           nodeObj: srv,
           groupEl: srvBlock.group,
           shadowEl: srvBlock.shadowPath,
           pillEl: null,
-          onMove: () => refreshServerWire(srv),
+          onMove: () => {
+            refreshServerWire(srv);
+            refreshPsuWires();
+          },
           onClick: () => {
-            if (useSimulationStore.getState().clusterMode !== 'live') {
+            const st = useSimulationStore.getState();
+            if (st.clusterMode === 'dummy' && st.hardMode) {
+              st.setHardModeTerminal(true, srv.storeId || srv.id);
+              return;
+            }
+            if (st.clusterMode !== 'live') {
               toggleServerHealth(idx);
             }
           },
@@ -3853,6 +4464,38 @@ export const LoadBalancerVisualizer = memo(function LoadBalancerVisualizer({ the
           pill: srvBlock.meter,
           wireRefs: srv._wireRefs,
         });
+      });
+
+      makeNodeInteractive({
+        nodeObj: psuNode,
+        groupEl: psuBlock.group,
+        shadowEl: psuBlock.shadowPath,
+        pillEl: null,
+        onMove: () => {
+          refreshPsuWires();
+        },
+        onClick: () => {
+          const cur = useSimulationStore.getState();
+          if (cur.clusterMode === 'dummy' && cur.hardMode) {
+            const ids = ['lb', 'dummy-1', 'dummy-2', 'dummy-3'];
+            const allOn = ids.every((id) => Boolean(cur.hardModePlugged?.[id]));
+            ids.forEach((id) => {
+              if (Boolean(cur.hardModePlugged?.[id]) === allOn) {
+                cur.toggleHardModePlug(id);
+              }
+            });
+            playPlugSnap(!allOn);
+            spawnIsometricFloorWave(psuNode.u, psuNode.v, !allOn ? '#4ade80' : palette.floorWaveOffline);
+            const liveTop = getLiveNodeTopCenter('psu');
+            spawnMacroToast(
+              liveTop.x,
+              liveTop.y - 36,
+              !allOn ? 'ALL RAILS POWERED' : 'PSU RAILS OFF',
+              !allOn ? palette.toastOkBg : palette.toastFailBg,
+              !allOn ? palette.toastOkText : palette.toastFailText
+            );
+          }
+        },
       });
 
       sortAllNodesByDepth();
@@ -3889,6 +4532,7 @@ export const LoadBalancerVisualizer = memo(function LoadBalancerVisualizer({ the
 
       refreshServerPillsUI();
       setLoadBalancerOnline(currentLbOnline, false);
+      syncHardMode3D(useSimulationStore.getState());
       syncResetLayoutBtn();
 
       // Setup first-load-only sequential drop-in + wire-draw entrance animation
@@ -4507,13 +5151,22 @@ export const LoadBalancerVisualizer = memo(function LoadBalancerVisualizer({ the
       const currentMode = useSimulationStore.getState().clusterMode;
       spawnAccumulator = 0;
 
-      // Always drain queued request animations (live SSE/HTTP events + user-triggered Stream/Burst/1-Req in Dummy mode)
+      // Always drain queued request animations (live SSE/HTTP events + user-triggered Stream/Burst/1-Req/Scenario events)
       for (let c = 0; c < nClients; c++) {
         clientCooldowns[c] = Math.max(0, clientCooldowns[c] - dt);
       }
       const minGapSec = livePacketQueue.length > 14 ? 0.065 : livePacketQueue.length > 5 ? 0.095 : 0.12;
       let spawnedThisFrame = 0;
       while (livePacketQueue.length > 0 && spawnedThisFrame < nClients) {
+        const peekItem = livePacketQueue[0];
+        if (peekItem.healthCheck && serverRouteIndices[peekItem.sIdx] !== undefined) {
+          const hcItem = livePacketQueue.shift();
+          const sR = serverRouteIndices[hcItem.sIdx];
+          const hcFlags = (!hcItem.isSuccess ? 2 : 0) | 4;
+          spawnPacket(sR, 2, 1, 1.05, 0, true, hcItem.sIdx, hcFlags, hcItem.latency || 8, hcItem.toastText || 'HEALTHY');
+          spawnedThisFrame++;
+          continue;
+        }
         let pickedClient = -1;
         for (let scan = 0; scan < nClients; scan++) {
           const cand = (clientCursor + scan) % nClients;
@@ -4529,7 +5182,18 @@ export const LoadBalancerVisualizer = memo(function LoadBalancerVisualizer({ the
         const rC = clientRouteIndices[pickedClient];
         const flags = (item.directNoLb ? 1 : 0) | (!item.isSuccess ? 2 : 0);
         const pType = !item.isSuccess ? 3 : 0;
-        spawnPacket(rC, pType, 1, 1.18, pickedClient, false, item.sIdx, flags, item.latency || 0);
+        spawnPacket(
+          rC,
+          pType,
+          1,
+          1.18,
+          pickedClient,
+          false,
+          item.sIdx,
+          flags,
+          item.latency || 0,
+          item.toastText || (item.failoverFrom ? 'FAILOVER OK' : null)
+        );
         clientCooldowns[pickedClient] = minGapSec;
         spawnedThisFrame++;
       }
@@ -4549,17 +5213,19 @@ export const LoadBalancerVisualizer = memo(function LoadBalancerVisualizer({ the
             const tSrv = pktTargetSrv[i];
             const flags = pktFlags[i];
             const latMs = pktLatencyMs[i];
+            const toastTxt = pktToastText[i];
             const isDirect = (flags & 1) !== 0;
             const isErr = (flags & 2) !== 0 || pktType[i] === 3;
+            const isHealthCheck = (flags & 4) !== 0;
             deactivateSlot(i);
 
             if (dir === 1 && rIdx < nClients) {
               if (isDirect && tSrv >= 0 && serverRouteIndices[tSrv] !== undefined) {
                 const sRouteIdx = serverRouteIndices[tSrv];
-                spawnPacket(sRouteIdx, isErr ? 3 : 0, 1, 1.2, originC, true, tSrv, flags, latMs);
+                spawnPacket(sRouteIdx, isErr ? 3 : 0, 1, 1.2, originC, false, tSrv, flags, latMs, toastTxt);
               } else if (!currentLbOnline) {
                 triggerNodeImpact('lb', route ? route.endPt : null, '#ef4444', '502 LB OFFLINE');
-                spawnPacket(clientRouteIndices[originC] ?? rIdx, 3, -1, 1.15, originC, true, tSrv, flags | 2, latMs);
+                spawnPacket(clientRouteIndices[originC] ?? rIdx, 3, -1, 1.15, originC, true, tSrv, flags | 2, latMs, toastTxt);
               } else {
                 triggerNodeImpact('lb', route ? route.endPt : null, isErr ? '#ef4444' : palette.rippleReq);
                 let targetSrv = -1;
@@ -4578,46 +5244,60 @@ export const LoadBalancerVisualizer = memo(function LoadBalancerVisualizer({ the
                   const lcSpeed = currentMode === 'dummy' && algoNow === 'LEAST CONN'
                     ? [1.08, 0.72, 1.28][targetSrv % 3]
                     : 1.18;
-                  spawnPacket(sRouteIdx, isErr ? 3 : 0, 1, lcSpeed, originC, true, targetSrv, flags, latMs);
+                  spawnPacket(sRouteIdx, isErr ? 3 : 0, 1, lcSpeed, originC, true, targetSrv, flags, latMs, toastTxt);
                 } else {
-                  spawnPacket(clientRouteIndices[originC] ?? rIdx, 3, -1, 1.15, originC, true, -1, flags | 2, latMs);
+                  spawnPacket(clientRouteIndices[originC] ?? rIdx, 3, -1, 1.15, originC, true, -1, flags | 2, latMs, toastTxt);
                 }
               }
             } else if (dir === 1 && rIdx >= nClients) {
               const srvIdx = rIdx - nClients;
               const srv = STATE.servers[srvIdx];
-              if (srv && srv.healthy && !isErr) {
+              if (isHealthCheck && srv) {
+                const okHc = srv.healthy && !isErr;
+                triggerNodeImpact(
+                  srv.id,
+                  route ? route.endPt : null,
+                  okHc ? '#38bdf8' : '#ef4444',
+                  okHc ? (toastTxt || 'HEALTHY') : 'UNHEALTHY'
+                );
+                spawnPacket(rIdx, okHc ? 1 : 3, -1, 1.1, originC, true, srvIdx, flags, latMs, toastTxt);
+              } else if (srv && srv.healthy && !isErr) {
                 const msVal = Math.round(latMs || srv.avgLatency || 0);
-                const prefix = isDirect ? 'DIRECT 200' : '200 OK';
-                const latText = msVal > 0 ? `${prefix} · ${msVal}ms` : prefix;
+                const prefix = toastTxt || (isDirect ? 'DIRECT 200' : '200 OK');
+                const latText = msVal > 0 && !toastTxt ? `${prefix} · ${msVal}ms` : prefix;
                 triggerNodeImpact(srv.id, route ? route.endPt : null, palette.rippleReq, latText);
                 const algoNow = ALGORITHMS[currentAlgoIdx];
                 const retSpeed = currentMode === 'dummy' && algoNow === 'LEAST CONN'
                   ? [1.08, 0.72, 1.28][srvIdx % 3]
                   : 1.18;
                 // Smooth green return response packet Server -> LB
-                spawnPacket(rIdx, 1, -1, retSpeed, originC, true, srvIdx, flags, latMs);
+                spawnPacket(rIdx, 1, -1, retSpeed, originC, true, srvIdx, flags, latMs, toastTxt);
               } else if (srv) {
-                triggerNodeImpact(srv.id, route ? route.endPt : null, '#ef4444', '503 CRASHED');
-                spawnPacket(rIdx, 3, -1, 1.18, originC, true, srvIdx, flags | 2, latMs);
+                triggerNodeImpact(srv.id, route ? route.endPt : null, '#ef4444', toastTxt || '503 CRASHED');
+                spawnPacket(rIdx, 3, -1, 1.18, originC, true, srvIdx, flags | 2, latMs, toastTxt);
               }
             } else if (dir === -1 && rIdx >= nClients) {
               if (!isDirect) {
-                triggerNodeImpact('lb', route ? route.startPt : null, isErr ? '#ef4444' : palette.rippleRes);
+                triggerNodeImpact('lb', route ? route.startPt : null, isHealthCheck ? '#38bdf8' : isErr ? '#ef4444' : palette.rippleRes);
               }
-              const validClientIdx = originC < nClients ? originC : 0;
-              // Return response packet LB -> Client along actual wire
-              spawnPacket(
-                clientRouteIndices[validClientIdx],
-                isErr ? 3 : 1,
-                -1,
-                1.18,
-                validClientIdx,
-                true,
-                tSrv,
-                flags,
-                latMs
-              );
+              if (isHealthCheck) {
+                playDotOut(isErr);
+              } else {
+                const validClientIdx = originC < nClients ? originC : 0;
+                // Return response packet LB -> Client along actual wire
+                spawnPacket(
+                  clientRouteIndices[validClientIdx],
+                  isErr ? 3 : 1,
+                  -1,
+                  1.18,
+                  validClientIdx,
+                  true,
+                  tSrv,
+                  flags,
+                  latMs,
+                  toastTxt
+                );
+              }
             } else if (dir === -1 && rIdx < nClients) {
               const client = STATE.clients[rIdx];
               if (client && route) {
@@ -4723,13 +5403,14 @@ export const LoadBalancerVisualizer = memo(function LoadBalancerVisualizer({ the
     const unsubStore = useSimulationStore.subscribe((st) => {
       if (!IS_LIVE_BACKEND) return;
       const inLiveMode = st.clusterMode === 'live';
-      const nextLbOnline = inLiveMode ? Boolean(st.lbOnline) : true;
+      const inHardMode = st.clusterMode === 'dummy' && Boolean(st.hardMode);
+      const nextLbOnline = inHardMode ? Boolean(st.hardModePlugged?.lb) : inLiveMode ? Boolean(st.lbOnline) : true;
       isPaused = !st.isRunning;
       targetRPS = st.targetRps;
 
       syncHudMetrics(st);
 
-      const desiredAlgo = st.algorithm === 'LEAST_CONNECTIONS' ? 'LEAST CONN' : st.algorithm === 'IP_HASH' ? 'IP HASH' : 'ROUND ROBIN';
+      const desiredAlgo = st.algorithm === 'LEAST_CONNECTIONS' ? 'LEAST CONN' : 'ROUND ROBIN';
       if (ALGORITHMS[currentAlgoIdx] !== desiredAlgo) {
         applyAlgorithmName(desiredAlgo);
       }
@@ -4761,10 +5442,11 @@ export const LoadBalancerVisualizer = memo(function LoadBalancerVisualizer({ the
       if (nextLbOnline !== currentLbOnline) {
         setLoadBalancerOnline(nextLbOnline, true);
       }
+      syncHardMode3DFn?.(st);
     });
     
     const onLbPacketEvent = (e) => {
-      const { serverId, isSuccess, directNoLb, latency, fromTick } = e.detail || {};
+      const { serverId, isSuccess, directNoLb, healthCheck, failoverFrom, toastText, latency, fromTick } = e.detail || {};
       if (fromTick && useSimulationStore.getState().clusterMode === 'dummy') return;
       const nServers = STATE.servers.length;
       if (nServers === 0) return;
@@ -4781,13 +5463,16 @@ export const LoadBalancerVisualizer = memo(function LoadBalancerVisualizer({ the
       if (sIdx === -1) sIdx = rrCounter % nServers;
 
       // Represent any volume (10 reqs or 10,000 reqs) smoothly without flooding wires with dots
-      if (livePacketQueue.length >= 12) {
+      if (livePacketQueue.length >= 16) {
         livePacketQueue.shift();
       }
       livePacketQueue.push({
         sIdx,
         isSuccess: isSuccess !== false,
         directNoLb: Boolean(directNoLb),
+        healthCheck: Boolean(healthCheck),
+        failoverFrom: failoverFrom || null,
+        toastText: toastText || null,
         latency: latency || 0,
       });
     };

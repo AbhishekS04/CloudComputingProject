@@ -28,12 +28,16 @@ export default function InspectorPanel({ onClose }) {
   const algorithm = useSimulationStore((state) => state.algorithm);
   const setAlgorithm = useSimulationStore((state) => state.setAlgorithm);
   const metrics = useSimulationStore((state) => state.metrics);
+  const requestLogs = useSimulationStore((state) => state.requestLogs);
   const { toggleServerStatus, failServer, recoverServer, updateServerWeight } = useServers();
 
   // Find server if selected
   const activeServer = selectedNode?.type === 'server'
     ? servers.find((s) => s.id === selectedNode.id)
     : null;
+  const activeServerLogs = activeServer
+    ? requestLogs.filter((l) => l.server?.id === activeServer.id).slice(0, 5)
+    : [];
 
   // Find client if selected
   const activeClient = selectedNode?.type === 'client'
@@ -154,6 +158,39 @@ export default function InspectorPanel({ onClose }) {
               </span>
             </div>
           </div>
+
+          {activeServer.status === 'failed' && activeServer.crashReason && (
+            <div className="p-2.5 rounded-xl bg-rose-500/10 border border-rose-500/30 text-[11px] text-rose-700 dark:text-rose-300">
+              <div className="font-bold flex items-center gap-1.5">
+                <AlertTriangle aria-hidden="true" size={12} />
+                <span>Crash Reason</span>
+              </div>
+              <p className="mt-0.5 font-mono text-[10px] opacity-90">{activeServer.crashReason}</p>
+            </div>
+          )}
+
+          {activeServerLogs.length > 0 && (
+            <div className="p-2.5 rounded-xl bg-cream-100 dark:bg-charcoal-900 border border-cream-200 dark:border-charcoal-700 space-y-1.5">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-charcoal-400 block">
+                Recent Server Logs
+              </span>
+              <div className="space-y-1 max-h-28 overflow-y-auto font-mono text-[10px]">
+                {activeServerLogs.map((entry) => (
+                  <div
+                    key={entry.id}
+                    className={`flex items-center justify-between gap-2 px-1.5 py-1 rounded ${
+                      entry.status >= 500
+                        ? 'bg-rose-500/10 text-rose-600 dark:text-rose-300'
+                        : 'text-charcoal-600 dark:text-cream-300'
+                    }`}
+                  >
+                    <span className="truncate">{entry.error || entry.endpoint}</span>
+                    <span className="font-bold shrink-0">{entry.status} {entry.statusText}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
 
           {/* Weight Slider */}
           <div className="p-3 rounded-xl bg-cream-100 dark:bg-charcoal-900 border border-cream-200 dark:border-charcoal-700">

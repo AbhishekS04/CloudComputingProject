@@ -200,3 +200,30 @@ export function playPreloaderReady() {
   }
   safePlay("ready", { emphasis: "normal", volume: 0.72 });
 }
+
+/**
+ * Plays a crisp hardware snap cue when inserting or removing a Hard Mode cable plug.
+ */
+export function playPlugSnap(plugged = true) {
+  if (!soundEnabled || !audioUnlocked) return;
+  safePlay(plugged ? "toggle" : "tap", {
+    emphasis: "strong",
+    volume: plugged ? 0.85 : 0.65,
+  });
+}
+
+/**
+ * Plays a sharp warning cue when opening the IT Lab Hard Mode gate or hitting a blocked action.
+ */
+export function playHardModeWarning() {
+  if (!soundEnabled || !audioUnlocked) return;
+  safePlay("error", { emphasis: "strong", volume: 0.7 });
+}
+
+/**
+ * Plays a clean confirmation cue when a Hard Mode terminal command succeeds.
+ */
+export function playCliSuccess() {
+  if (!soundEnabled || !audioUnlocked) return;
+  safePlay("ready", { emphasis: "normal", volume: 0.6 });
+}

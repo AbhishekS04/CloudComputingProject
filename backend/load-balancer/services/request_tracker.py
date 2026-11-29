@@ -156,6 +156,30 @@ class RequestTracker:
                         srv["crash_reason"] = "Health Check Failed"
             return (srv["status"] != prev_status), self._serialize_server(srv)
 
+    def acquire_connection(self, selector_fn, exclude_ids=None):
+        """Atomically select a healthy candidate and increment its active connections."""
+        excluded = exclude_ids or set()
+        with self._lock:
+            candidates = [
+                self._serialize_server(s)
+                for s in self._servers.values()
+                if s["enabled"] and s["status"] == "healthy" and s["id"] not in excluded
+            ]
+            if not candidates:
+                return None, None, 0
+
+            selected = selector_fn(candidates)
+            if not selected:
+                return None, None, len(candidates)
+
+            srv_id = selected["id"]
+            self._request_counter += 1
+            req_id = f"req-{self._request_counter:04d}"
+            srv = self._servers.get(srv_id)
+            if srv:
+                srv["active_connections"] += 1
+            return selected, req_id, len(candidates)
+
     def start_connection(self, server_id):
         with self._lock:
             self._request_counter += 1

@@ -498,7 +498,7 @@ const SERVER_NAMES = [
   'Server G',
 ];
 
-const ALGORITHMS = ['ROUND ROBIN', 'LEAST CONN', 'IP HASH'];
+const ALGORITHMS = ['ROUND ROBIN', 'LEAST CONN'];
 const RPS_OPTIONS = [12, 35, 120, 500];
 
 // ============================================================================
@@ -783,10 +783,9 @@ const LoadBalancerVisualizer = forwardRef(function LoadBalancerVisualizer(
         return (sCurr?.connections ?? 0) < (sBest?.connections ?? 0) ? curr : best;
       }, healthyRoutes[0]);
     }
-    // IP HASH
-    const idx = (sim.rrCursor * 7 + 3) % healthyRoutes.length;
+    const picked = healthyRoutes[sim.rrCursor % healthyRoutes.length];
     sim.rrCursor++;
-    return healthyRoutes[idx];
+    return picked;
   }, []);
 
   const canSpawnOnRoute = useCallback((route, dir, minHeadway = 0.25) => {

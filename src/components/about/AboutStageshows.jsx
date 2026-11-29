@@ -419,22 +419,6 @@ const STRATEGIES = [
     ],
   },
   {
-    id: 'ih',
-    name: 'IP Hash',
-    complexity: 'O(1)',
-    affinity: 'Sticky IP',
-    scope: 'Live LB & Studio',
-    tradeoff: 'Heavy corporate NAT gateways can skew load toward one VM.',
-    note: 'Hashes source client IP modulo healthy pool count.',
-    bars: [65, 10, 25],
-    labels: ['Pinned Client X', 'Idle', 'Pinned Client Y'],
-    clients: [
-      { ip: '198.51.100.4', target: 'Always Server A' },
-      { ip: '198.51.100.4', target: 'Always Server A' },
-      { ip: '203.0.113.19', target: 'Always Server C' },
-    ],
-  },
-  {
     id: 'wrr',
     name: 'Weighted RR',
     complexity: 'O(1)',

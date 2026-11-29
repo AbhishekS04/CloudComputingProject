@@ -15,7 +15,6 @@ from algorithms.round_robin import RoundRobinBalancer
 from algorithms.least_connections import LeastConnectionsBalancer
 from algorithms.random_balancer import RandomBalancer
 from algorithms.weighted_round_robin import WeightedRoundRobinBalancer
-from algorithms.ip_hash import IPHashBalancer
 from services.request_tracker import RequestTracker
 from services.health_check import HealthChecker
 
@@ -38,7 +37,6 @@ def create_app(start_health_checker=True):
     balancers = {
         "round_robin": RoundRobinBalancer(),
         "least_connections": LeastConnectionsBalancer(),
-        "ip_hash": IPHashBalancer(),
     }
     state_lock = threading.Lock()
     current_algorithm = ["round_robin"]
@@ -305,37 +303,87 @@ def create_app(start_health_checker=True):
         last_elapsed_ms = 0.0
 
         while True:
-            candidates = [s for s in tracker.get_healthy_servers() if s["id"] not in tried_ids]
-            if not candidates:
-                break
+            def _select_candidate(candidates):
+                try:
+                    return balancers[algo].select_server(candidates, client_ip=client_ip)
+                except TypeError:
+                    return balancers[algo].select_server(candidates)
 
-            try:
-                selected = balancers[algo].select_server(candidates, client_ip=client_ip)
-            except TypeError:
-                selected = balancers[algo].select_server(candidates)
+            selected, req_id, candidate_count = tracker.acquire_connection(
+                _select_candidate,
+                exclude_ids=tried_ids,
+            )
+            if not selected:
+                break
 
             server_id = selected["id"]
             tried_ids.add(server_id)
             last_server_id = server_id
             target_url = f"{selected['url']}/api/process"
 
-            # Circuit Breaker: Detect overload saturation if other healthy nodes can absorb failover
-            if selected.get("active_connections", 0) >= config.OVERLOAD_MAX_CONNS and len(candidates) > 1:
+            start_time = time.time()
+            lb_dispatch_ms = max(0.2, round((start_time - req_arrival) * 1000.0, 2))
+            is_circuit_breaker = (
+                selected.get("active_connections", 0) >= config.OVERLOAD_MAX_CONNS
+                and candidate_count > 1
+            )
+
+            resp = None
+            backend_data = None
+            crashed_srv = None
+            exc_caught = None
+            end_success = False
+            end_status_code = 502
+            end_response_time_ms = 0.0
+            end_error = None
+
+            try:
+                # Circuit Breaker: Detect overload saturation if other healthy nodes can absorb failover
+                if is_circuit_breaker:
+                    crashed_srv = tracker.mark_crashed(
+                        server_id,
+                        cooldown_seconds=config.OVERLOAD_COOLDOWN_SEC,
+                        reason=f"Overload Saturation ({selected.get('active_connections')} active conns)",
+                    )
+                    end_success = False
+                    end_status_code = 503
+                    end_response_time_ms = 12.0
+                    end_error = "Circuit Breaker: Overload Crash"
+                else:
+                    resp = requests.post(target_url, json=payload, timeout=config.REQUEST_TIMEOUT)
+                    elapsed_ms = (time.time() - start_time) * 1000.0
+                    backend_data = resp.json()
+                    end_success = resp.status_code == 200
+                    end_status_code = resp.status_code
+                    end_response_time_ms = elapsed_ms
+            except Exception as exc:
+                elapsed_ms = (time.time() - start_time) * 1000.0
+                last_elapsed_ms = elapsed_ms
+                last_error = str(exc)
+                exc_caught = exc
+
+                is_timeout = isinstance(exc, requests.exceptions.Timeout)
                 crashed_srv = tracker.mark_crashed(
                     server_id,
-                    cooldown_seconds=config.OVERLOAD_COOLDOWN_SEC,
-                    reason=f"Overload Saturation ({selected.get('active_connections')} active conns)",
+                    cooldown_seconds=config.OVERLOAD_COOLDOWN_SEC if is_timeout else 0.0,
+                    reason="Request Timeout (>4s)" if is_timeout else "VM Unreachable / Connection Refused",
                 )
-                req_id = tracker.start_connection(server_id)
+                end_success = False
+                end_status_code = 502
+                end_response_time_ms = elapsed_ms
+                end_error = str(exc)
+            finally:
                 tracker.end_connection(
                     server_id=server_id,
                     req_id=req_id,
                     algorithm=algo,
-                    success=False,
-                    response_time_ms=12.0,
-                    status_code=503,
-                    error="Circuit Breaker: Overload Crash",
+                    success=end_success,
+                    response_time_ms=end_response_time_ms,
+                    status_code=end_status_code,
+                    error=end_error,
                 )
+
+            if is_circuit_breaker:
                 srv_info = crashed_srv or tracker.get_server(server_id) or {}
                 broadcast_event({
                     "type": "request",
@@ -357,84 +405,7 @@ def create_app(start_health_checker=True):
                 last_error = f"Overload saturation on {server_id}"
                 continue
 
-            req_id = tracker.start_connection(server_id)
-            start_time = time.time()
-            lb_dispatch_ms = max(0.2, round((start_time - req_arrival) * 1000.0, 2))
-
-            try:
-                resp = requests.post(target_url, json=payload, timeout=config.REQUEST_TIMEOUT)
-                elapsed_ms = (time.time() - start_time) * 1000.0
-                backend_data = resp.json()
-                server_exec_ms = round(float(backend_data.get("processing_time_ms", 1.5)), 2)
-
-                success = resp.status_code == 200
-                tracker.end_connection(
-                    server_id=server_id,
-                    req_id=req_id,
-                    algorithm=algo,
-                    success=success,
-                    response_time_ms=elapsed_ms,
-                    status_code=resp.status_code,
-                )
-
-                srv_info = tracker.get_server(server_id) or {}
-                event_payload = {
-                    "type": "request",
-                    "request_id": req_id,
-                    "algorithm": algo,
-                    "selected_server": server_id,
-                    "server_url": selected["url"],
-                    "public_ip": srv_info.get("public_ip") or selected["url"].replace("http://", "").replace("https://", "").rstrip("/"),
-                    "private_ip": srv_info.get("private_ip") or "10.0.1.10",
-                    "client_ip": client_ip,
-                    "status": "success" if success else "error",
-                    "status_code": resp.status_code,
-                    "response_time_ms": round(elapsed_ms, 2),
-                    "server_exec_ms": server_exec_ms,
-                    "lb_dispatch_ms": lb_dispatch_ms,
-                    "failover_from": failover_from,
-                    "timestamp": datetime.now(timezone.utc).isoformat(),
-                }
-                broadcast_event(event_payload)
-
-                body = {
-                    "request_id": req_id,
-                    "algorithm": algo,
-                    "selected_server": server_id,
-                    "public_ip": event_payload["public_ip"],
-                    "private_ip": event_payload["private_ip"],
-                    "status": "success" if success else "error",
-                    "response_time_ms": round(elapsed_ms, 2),
-                    "server_exec_ms": server_exec_ms,
-                    "lb_dispatch_ms": lb_dispatch_ms,
-                    "timestamp": datetime.now(timezone.utc).isoformat(),
-                    "response": backend_data,
-                }
-                if failover_from:
-                    body["failover_from"] = failover_from
-                return jsonify(body), resp.status_code
-
-            except Exception as exc:
-                elapsed_ms = (time.time() - start_time) * 1000.0
-                last_elapsed_ms = elapsed_ms
-                last_error = str(exc)
-
-                is_timeout = isinstance(exc, requests.exceptions.Timeout)
-                crashed_srv = tracker.mark_crashed(
-                    server_id,
-                    cooldown_seconds=config.OVERLOAD_COOLDOWN_SEC if is_timeout else 0.0,
-                    reason="Request Timeout (>4s)" if is_timeout else "VM Unreachable / Connection Refused",
-                )
-                tracker.end_connection(
-                    server_id=server_id,
-                    req_id=req_id,
-                    algorithm=algo,
-                    success=False,
-                    response_time_ms=elapsed_ms,
-                    status_code=502,
-                    error=str(exc),
-                )
-
+            if exc_caught is not None:
                 srv_info = crashed_srv or tracker.get_server(server_id) or {}
                 event_payload = {
                     "type": "request",
@@ -447,13 +418,52 @@ def create_app(start_health_checker=True):
                     "client_ip": client_ip,
                     "status": "error",
                     "status_code": 502,
-                    "response_time_ms": round(elapsed_ms, 2),
-                    "error": str(exc),
+                    "response_time_ms": round(end_response_time_ms, 2),
+                    "error": end_error,
                     "timestamp": datetime.now(timezone.utc).isoformat(),
                 }
                 broadcast_event(event_payload)
                 broadcast_event({"type": "server_update", "action": "crash", "server": srv_info})
                 failover_from = failover_from or server_id
+                continue
+
+            server_exec_ms = round(float(backend_data.get("processing_time_ms", 1.5)), 2)
+            srv_info = tracker.get_server(server_id) or {}
+            event_payload = {
+                "type": "request",
+                "request_id": req_id,
+                "algorithm": algo,
+                "selected_server": server_id,
+                "server_url": selected["url"],
+                "public_ip": srv_info.get("public_ip") or selected["url"].replace("http://", "").replace("https://", "").rstrip("/"),
+                "private_ip": srv_info.get("private_ip") or "10.0.1.10",
+                "client_ip": client_ip,
+                "status": "success" if end_success else "error",
+                "status_code": resp.status_code,
+                "response_time_ms": round(end_response_time_ms, 2),
+                "server_exec_ms": server_exec_ms,
+                "lb_dispatch_ms": lb_dispatch_ms,
+                "failover_from": failover_from,
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+            }
+            broadcast_event(event_payload)
+
+            body = {
+                "request_id": req_id,
+                "algorithm": algo,
+                "selected_server": server_id,
+                "public_ip": event_payload["public_ip"],
+                "private_ip": event_payload["private_ip"],
+                "status": "success" if end_success else "error",
+                "response_time_ms": round(end_response_time_ms, 2),
+                "server_exec_ms": server_exec_ms,
+                "lb_dispatch_ms": lb_dispatch_ms,
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+                "response": backend_data,
+            }
+            if failover_from:
+                body["failover_from"] = failover_from
+            return jsonify(body), resp.status_code
 
         return jsonify({
             "request_id": f"err-{int(time.time() * 1000)}",

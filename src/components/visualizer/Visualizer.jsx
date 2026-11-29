@@ -25,10 +25,12 @@ import {
 } from '../../lib/sendTraffic';
 import Visualizer2D from './Visualizer2D';
 import Visualizer3D from './Visualizer3D';
+import HardModeWarningModal from './HardModeWarningModal';
+import PacketTracerTerminal from './PacketTracerTerminal';
+import { playHardModeWarning, playPlugSnap } from '../../lib/sound';
 import {
   ThreeDCube,
   Layers,
-  Activity,
   Flash,
   Flask,
   Play,
@@ -44,6 +46,7 @@ import {
   Trash,
   BrowserTerminal,
   ChevronDown,
+  Ghost,
 } from 'reicon-react';
 import { DuotoneIcon } from '../ui/DuotoneIcon';
 import { SmoothDropdown } from '../ui/SmoothDropdown';
@@ -53,7 +56,6 @@ const IS_LIVE_BACKEND = true;
 const ALGORITHMS = [
   { id: 'ROUND_ROBIN', label: 'Round Robin' },
   { id: 'LEAST_CONNECTIONS', label: 'Least Conn' },
-  { id: 'IP_HASH', label: 'IP Hash' },
 ];
 
 class VisualizerStageBoundary extends React.Component {
@@ -117,6 +119,14 @@ export default function Visualizer() {
   const setRemoteLbPaused = useSimulationStore((state) => state.setRemoteLbPaused);
   const isDarkMode = useSimulationStore((state) => state.isDarkMode);
   const setDarkMode = useSimulationStore((state) => state.setDarkMode);
+  const hardMode = useSimulationStore((state) => state.hardMode);
+  const hardModeTerminalOpen = useSimulationStore((state) => state.hardModeTerminalOpen);
+  const enterHardMode = useSimulationStore((state) => state.enterHardMode);
+  const exitHardMode = useSimulationStore((state) => state.exitHardMode);
+  const setHardModeTerminal = useSimulationStore((state) => state.setHardModeTerminal);
+
+  const [hardModeWarningOpen, setHardModeWarningOpen] = useState(false);
+  const stageViewportRef = useRef(null);
 
   // Remote Azure LB-VM URL
   const [gatewayUrlState, setGatewayUrlState] = useState(() => getGatewayUrl());
@@ -189,6 +199,12 @@ export default function Visualizer() {
   }, [scenariosOpen]);
 
   useEffect(() => {
+    if (clusterMode === 'dummy' && hardMode && hardModeTerminalOpen) {
+      setShowLogs(true);
+    }
+  }, [clusterMode, hardMode, hardModeTerminalOpen, setShowLogs]);
+
+  useEffect(() => {
     if (!showLogs) return undefined;
     const el = logBoxRef.current;
     if (!el) return undefined;
@@ -208,13 +224,15 @@ export default function Visualizer() {
     [setDarkMode]
   );
 
-  const toggleViewMode = () => {
-    setVisualizerMode(visualizerMode === '3D' ? '2D' : '3D');
-  };
-
   const toggleClusterMode = () => {
     stopActiveTask();
-    setClusterMode(clusterMode === 'live' ? 'dummy' : 'live');
+    setHardModeWarningOpen(false);
+    setScenariosOpen(false);
+    const nextMode = clusterMode === 'live' ? 'dummy' : 'live';
+    setClusterMode(nextMode);
+    if (nextMode === 'live') {
+      simulationEngine.startFreshRun({ fetchRemoteBaseline: true }).catch(() => {});
+    }
   };
 
   const handleSaveGateway = (e) => {
@@ -237,6 +255,16 @@ export default function Visualizer() {
   };
 
   const handleBurst = () => {
+    if (clusterMode === 'dummy' && hardMode) {
+      playHardModeWarning();
+      setHardModeTerminal(true);
+      appendLog({
+        id: `hard-block-${Date.now()}`,
+        level: 'warning',
+        text: '[HARD MODE LOCKED] Dispatch traffic from the floating terminal: ping -c 8 198.51.100.10 round_robin --burst',
+      });
+      return;
+    }
     if (activeTask === 'burst') {
       stopActiveTask();
       return;
@@ -301,6 +329,16 @@ export default function Visualizer() {
 
   const handleSingleRequest = async () => {
     if (clusterMode === 'dummy') {
+      if (hardMode) {
+        playHardModeWarning();
+        setHardModeTerminal(true);
+        appendLog({
+          id: `hard-block-single-${Date.now()}`,
+          level: 'warning',
+          text: '[HARD MODE LOCKED] Wire plugs, connect Wi-Fi + VMs, then run: ping -c 1 198.51.100.10',
+        });
+        return;
+      }
       simulationEngine.dispatchSingleRequest();
       return;
     }
@@ -326,7 +364,36 @@ export default function Visualizer() {
     }
   };
 
+  const isLeastConnections = algorithm === 'LEAST_CONNECTIONS';
+
+  useEffect(() => {
+    if (isLeastConnections && activeTask === 'stream') {
+      stopActiveTask();
+    }
+  }, [isLeastConnections, activeTask, stopActiveTask]);
+
+  const handleAlgorithmChange = (nextAlgo) => {
+    if (nextAlgo === 'LEAST_CONNECTIONS' && activeTask === 'stream') {
+      stopActiveTask();
+    }
+    setAlgorithm(nextAlgo);
+  };
+
   const handleToggleStream = () => {
+    if (isLeastConnections) {
+      handleBurst();
+      return;
+    }
+    if (clusterMode === 'dummy' && hardMode) {
+      playHardModeWarning();
+      setHardModeTerminal(true);
+      appendLog({
+        id: `hard-block-stream-${Date.now()}`,
+        level: 'warning',
+        text: '[HARD MODE LOCKED] Use CLI in floating terminal: ping -c 12 198.51.100.10 round_robin',
+      });
+      return;
+    }
     if (activeTask === 'stream') {
       stopActiveTask();
       return;
@@ -462,63 +529,142 @@ export default function Visualizer() {
       </AnimatePresence>
 
       {/* 1. Unobstructed Canvas Viewport */}
-      <div className="relative w-full overflow-hidden rounded-2xl border border-[#DDD6C6] dark:border-charcoal-700 bg-[#FAF8F2] dark:bg-charcoal-900 shadow-subtle min-h-[380px] sm:min-h-[520px] lg:min-h-[640px]">
+      <div
+        ref={stageViewportRef}
+        className={`relative w-full overflow-hidden rounded-2xl border transition-colors bg-[#FAF8F2] dark:bg-charcoal-900 shadow-subtle min-h-[380px] sm:min-h-[520px] lg:min-h-[640px] ${
+          hardMode && clusterMode === 'dummy'
+            ? 'border-rose-500/50 ring-1 ring-rose-500/20'
+            : 'border-[#DDD6C6] dark:border-charcoal-700'
+        }`}
+      >
         <VisualizerStageBoundary>
-          {visualizerMode === '3D' && (
-            <Visualizer3D
-              theme={isDarkMode ? 'dark' : 'light'}
-              onThemeChange={handleThemeChange}
-              onSelectNode={setSelectedNode}
-              selectedNode={selectedNode}
-            />
-          )}
-
-          {visualizerMode === '2D' && (
-            <Visualizer2D
-              theme={isDarkMode ? 'dark' : 'light'}
-              onThemeChange={handleThemeChange}
-              onSelectNode={setSelectedNode}
-              selectedNode={selectedNode}
-            />
-          )}
+          <AnimatePresence mode="wait" initial={false}>
+            {visualizerMode === '3D' ? (
+              <motion.div
+                key="stage-3d"
+                initial={{ opacity: 0, scale: 0.982 }}
+                animate={{ opacity: 1, scale: 1 }}
+                exit={{ opacity: 0, scale: 1.014 }}
+                transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+                className="w-full h-full"
+              >
+                <Visualizer3D
+                  theme={isDarkMode ? 'dark' : 'light'}
+                  onThemeChange={handleThemeChange}
+                  onSelectNode={setSelectedNode}
+                  selectedNode={selectedNode}
+                />
+              </motion.div>
+            ) : (
+              <motion.div
+                key="stage-2d"
+                initial={{ opacity: 0, scale: 0.982 }}
+                animate={{ opacity: 1, scale: 1 }}
+                exit={{ opacity: 0, scale: 1.014 }}
+                transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+                className="w-full h-full"
+              >
+                <Visualizer2D
+                  theme={isDarkMode ? 'dark' : 'light'}
+                  onThemeChange={handleThemeChange}
+                  onSelectNode={setSelectedNode}
+                  selectedNode={selectedNode}
+                />
+              </motion.div>
+            )}
+          </AnimatePresence>
         </VisualizerStageBoundary>
       </div>
+
+      {/* Hard Mode IT Warning Modal */}
+      <HardModeWarningModal
+        open={hardModeWarningOpen}
+        onCancel={() => setHardModeWarningOpen(false)}
+        onConfirm={() => {
+          setHardModeWarningOpen(false);
+          enterHardMode();
+          playPlugSnap(false);
+        }}
+      />
 
       {/* 2. Minimal Docked Dispatcher & Telemetry Bar Under Visualizer */}
       <div className="relative z-30 w-full rounded-2xl border border-[#DDD6C6] dark:border-charcoal-700 bg-[#FAF8F2]/95 dark:bg-[#191820]/95 shadow-subtle text-xs select-none">
         {/* Primary Single-Row Toolbar */}
         <div className="flex flex-wrap xl:flex-nowrap items-center justify-between gap-2 p-2 sm:px-3">
-          {/* Left: View (3D/2D), Mode (Azure/Dummy), Algorithm Dropdown */}
+          {/* Left: Separate 3D & 2D Buttons (+ 3rd Evil Hard Mode Button in Dummy Sim), Mode (Azure/Dummy), Algorithm */}
           <div className="flex flex-wrap items-center gap-1.5">
-            {/* Compact Segmented 3D / 2D Switcher */}
+            {/* Compact Capsule: 2 Buttons in Azure Live (3D, 2D) | 3 Buttons in Dummy Sim (3D, 2D, Hard) */}
             <div
               role="group"
-              aria-label="Visualizer projection mode"
-              className="inline-flex items-center h-8 p-0.5 rounded-xl bg-[#ECE6D8]/80 dark:bg-[#111016] border border-[#DDD6C6] dark:border-white/[0.08]"
+              aria-label="Visualizer projection and lab mode"
+              className="inline-flex items-center gap-0.5 h-8 p-0.5 rounded-xl bg-[#ECE6D8]/80 dark:bg-[#111016] border border-[#DDD6C6] dark:border-white/[0.08]"
             >
-              {[
-                { id: '3D', label: '3D', icon: ThreeDCube },
-                { id: '2D', label: '2D', icon: Layers },
-              ].map((opt) => {
-                const active = visualizerMode === opt.id;
-                const Icon = opt.icon;
-                return (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    data-cuelume-select
-                    onClick={() => visualizerMode !== opt.id && toggleViewMode()}
-                    className={`inline-flex items-center gap-1 h-full px-2.5 rounded-[9px] text-[11px] font-medium transition-all cursor-pointer ${
-                      active
-                        ? 'bg-white dark:bg-[#2A2936] text-neutral-900 dark:text-white shadow-2xs font-semibold'
-                        : 'text-neutral-500 dark:text-neutral-400 hover:text-neutral-800 dark:hover:text-neutral-200'
-                    }`}
-                  >
-                    <Icon size={12} />
-                    <span>{opt.label}</span>
-                  </button>
-                );
-              })}
+              {/* Button 1: 3D View */}
+              <button
+                type="button"
+                data-cuelume-select
+                onClick={() => setVisualizerMode('3D')}
+                aria-pressed={visualizerMode === '3D'}
+                title="Switch to 3D isometric view"
+                className={`inline-flex items-center gap-1 h-full px-2.5 rounded-[9px] text-[11px] font-semibold transition-colors duration-150 cursor-pointer active:scale-[0.96] ${
+                  visualizerMode === '3D'
+                    ? 'bg-white dark:bg-[#2A2936] text-neutral-900 dark:text-white shadow-2xs'
+                    : 'text-neutral-500 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-white'
+                }`}
+              >
+                <ThreeDCube size={12} />
+                <span>3D</span>
+              </button>
+
+              {/* Button 2: 2D View */}
+              <button
+                type="button"
+                data-cuelume-select
+                onClick={() => setVisualizerMode('2D')}
+                aria-pressed={visualizerMode === '2D'}
+                title="Switch to 2D schematic view"
+                className={`inline-flex items-center gap-1 h-full px-2.5 rounded-[9px] text-[11px] font-semibold transition-colors duration-150 cursor-pointer active:scale-[0.96] ${
+                  visualizerMode === '2D'
+                    ? 'bg-white dark:bg-[#2A2936] text-neutral-900 dark:text-white shadow-2xs'
+                    : 'text-neutral-500 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-white'
+                }`}
+              >
+                <Layers size={12} />
+                <span>2D</span>
+              </button>
+
+              {/* Button 3: Hard Mode Evil Ghost Button (Strictly Dummy Mode Only) */}
+              {clusterMode === 'dummy' && (
+                <motion.button
+                  key="hard-mode-evil-btn"
+                  type="button"
+                  data-cuelume-select
+                  initial={{ opacity: 0, scale: 0.9 }}
+                  animate={{ opacity: 1, scale: 1 }}
+                  transition={{ duration: 0.14, ease: [0.22, 1, 0.36, 1] }}
+                  onClick={() => {
+                    if (hardMode) {
+                      exitHardMode();
+                    } else {
+                      playHardModeWarning();
+                      setHardModeWarningOpen(true);
+                    }
+                  }}
+                  title={
+                    hardMode
+                      ? 'Exit Packet Tracer Hard Mode'
+                      : 'Packet Tracer Hard Mode (IT Guys Only)'
+                  }
+                  className={`inline-flex items-center gap-1 h-full px-2.5 rounded-[9px] text-[11px] font-semibold transition-colors duration-150 cursor-pointer whitespace-nowrap ${
+                    hardMode
+                      ? 'bg-rose-600 text-white shadow-sm ring-1 ring-rose-400/50'
+                      : 'text-rose-600 dark:text-rose-400 hover:bg-rose-500/15'
+                  }`}
+                >
+                  <Ghost size={13} className={hardMode ? 'animate-pulse' : ''} />
+                  <span>{hardMode ? 'Exit Lab' : 'Hard'}</span>
+                </motion.button>
+              )}
             </div>
 
             {/* Live Azure vs Dummy Sim Toggle */}
@@ -544,17 +690,17 @@ export default function Visualizer() {
             {/* Smooth Algorithm Selector */}
             <SmoothDropdown
               value={algorithm}
-              onChange={(nextAlgo) => setAlgorithm(nextAlgo)}
+              onChange={handleAlgorithmChange}
               ariaLabel="Routing algorithm"
-              placement="auto"
+              placement="top"
               options={ALGORITHMS.map((a) => ({ value: a.id, label: a.label }))}
               triggerClassName="min-w-[116px]"
             />
           </div>
 
-          {/* Center: Reqs + Stream Capsule -> Burst -> 1 Req */}
+          {/* Center: Reqs + Stream/Burst Capsule -> Burst -> 1 Req */}
           <div className="flex flex-wrap items-center gap-1.5">
-            {/* Connected Reqs + Stream Capsule */}
+            {/* Connected Reqs + Stream (or Burst-only in Least Connections) Capsule */}
             <div className="inline-flex items-center h-8 rounded-xl bg-white dark:bg-[#22212B] border border-[#DDD6C6] dark:border-white/[0.1] overflow-hidden shadow-2xs focus-within:ring-2 focus-within:ring-[#007AFF]/35">
               <label className="inline-flex items-center gap-1 h-full pl-2.5 pr-2 cursor-text">
                 <input
@@ -573,58 +719,90 @@ export default function Visualizer() {
 
               <span className="w-px h-4 bg-black/[0.08] dark:bg-white/[0.1]" />
 
+              {isLeastConnections ? (
+                <button
+                  type="button"
+                  disabled={Boolean(activeTask && activeTask !== 'burst')}
+                  onClick={handleBurst}
+                  title={
+                    activeTask === 'burst'
+                      ? 'Stop active burst'
+                      : `Send Burst of ${parsedCount} requests (Least Connections uses Burst mode)`
+                  }
+                  className={`inline-flex items-center gap-1.5 h-full px-3 text-[11px] sm:text-xs font-semibold text-white transition-colors cursor-pointer disabled:opacity-45 whitespace-nowrap ${
+                    activeTask === 'burst'
+                      ? 'bg-rose-600 hover:bg-rose-700 active:bg-rose-800'
+                      : 'bg-[#007AFF] hover:bg-[#0071E3] active:bg-[#0062C4]'
+                  }`}
+                >
+                  {activeTask === 'burst' ? (
+                    <>
+                      <Stop size={12} weight="Filled" />
+                      <span>Stop</span>
+                    </>
+                  ) : (
+                    <>
+                      <Flash size={13} weight="Filled" />
+                      <span>Burst</span>
+                    </>
+                  )}
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  disabled={Boolean(activeTask && activeTask !== 'stream')}
+                  onClick={handleToggleStream}
+                  title={`Stream ${parsedCount} requests @ ${parsedRate} req/s`}
+                  className={`inline-flex items-center gap-1.5 h-full px-3 text-[11px] sm:text-xs font-medium transition-colors cursor-pointer disabled:opacity-45 whitespace-nowrap ${
+                    activeTask === 'stream'
+                      ? 'bg-rose-600 hover:bg-rose-700 text-white font-semibold'
+                      : 'hover:bg-black/[0.04] dark:hover:bg-white/[0.06] text-charcoal-900 dark:text-cream-100'
+                  }`}
+                >
+                  {activeTask === 'stream' ? (
+                    <>
+                      <Stop size={12} weight="Filled" />
+                      <span>Stop</span>
+                    </>
+                  ) : (
+                    <>
+                      <Play size={12} />
+                      <span>Stream</span>
+                      <span className="font-mono text-[10px] text-neutral-400 dark:text-neutral-500">
+                        {parsedRate}/s
+                      </span>
+                    </>
+                  )}
+                </button>
+              )}
+            </div>
+
+            {/* Standalone Burst / In-place Stop Button (hidden in Least Connections where capsule converts to Burst) */}
+            {!isLeastConnections && (
               <button
                 type="button"
-                disabled={Boolean(activeTask && activeTask !== 'stream')}
-                onClick={handleToggleStream}
-                title={`Stream ${parsedCount} requests @ ${parsedRate} req/s`}
-                className={`inline-flex items-center gap-1.5 h-full px-3 text-[11px] sm:text-xs font-medium transition-colors cursor-pointer disabled:opacity-45 whitespace-nowrap ${
-                  activeTask === 'stream'
-                    ? 'bg-rose-600 hover:bg-rose-700 text-white font-semibold'
-                    : 'hover:bg-black/[0.04] dark:hover:bg-white/[0.06] text-charcoal-900 dark:text-cream-100'
+                disabled={Boolean(activeTask && activeTask !== 'burst')}
+                onClick={handleBurst}
+                title={activeTask === 'burst' ? 'Stop active burst' : `Send Burst of ${parsedCount} requests`}
+                className={`inline-flex items-center gap-1.5 h-8 px-3 rounded-xl text-white text-[11px] sm:text-xs font-semibold shadow-2xs transition-all cursor-pointer active:scale-[0.98] disabled:opacity-45 whitespace-nowrap ${
+                  activeTask === 'burst'
+                    ? 'bg-rose-600 hover:bg-rose-700 active:bg-rose-800'
+                    : 'bg-[#007AFF] hover:bg-[#0071E3] active:bg-[#0062C4]'
                 }`}
               >
-                {activeTask === 'stream' ? (
+                {activeTask === 'burst' ? (
                   <>
                     <Stop size={12} weight="Filled" />
                     <span>Stop</span>
                   </>
                 ) : (
                   <>
-                    <Play size={12} />
-                    <span>Stream</span>
-                    <span className="font-mono text-[10px] text-neutral-400 dark:text-neutral-500">
-                      {parsedRate}/s
-                    </span>
+                    <Flash size={13} weight="Filled" />
+                    <span>Burst</span>
                   </>
                 )}
               </button>
-            </div>
-
-            {/* Standalone Burst / In-place Stop Button */}
-            <button
-              type="button"
-              disabled={Boolean(activeTask && activeTask !== 'burst')}
-              onClick={handleBurst}
-              title={activeTask === 'burst' ? 'Stop active burst' : `Send Burst of ${parsedCount} requests`}
-              className={`inline-flex items-center gap-1.5 h-8 px-3 rounded-xl text-white text-[11px] sm:text-xs font-semibold shadow-2xs transition-all cursor-pointer active:scale-[0.98] disabled:opacity-45 whitespace-nowrap ${
-                activeTask === 'burst'
-                  ? 'bg-rose-600 hover:bg-rose-700 active:bg-rose-800'
-                  : 'bg-[#007AFF] hover:bg-[#0071E3] active:bg-[#0062C4]'
-              }`}
-            >
-              {activeTask === 'burst' ? (
-                <>
-                  <Stop size={12} weight="Filled" />
-                  <span>Stop</span>
-                </>
-              ) : (
-                <>
-                  <Flash size={13} weight="Filled" />
-                  <span>Burst</span>
-                </>
-              )}
-            </button>
+            )}
 
             {/* Single Request */}
             <button
@@ -641,7 +819,7 @@ export default function Visualizer() {
 
           {/* Right: Scenarios Dropdown + Restore + Parameters/Gateway + Console */}
           <div className="flex flex-wrap items-center gap-1.5 xl:ml-auto">
-            {clusterMode === 'live' && (
+            {!(clusterMode === 'dummy' && hardMode) && (
               <>
                 {/* Smooth Scenarios Popover Menu */}
                 <div ref={scenariosRef} className="relative">
@@ -747,9 +925,9 @@ export default function Visualizer() {
                                 startTask('overload', (signal) =>
                                   runOverloadCrashTest({
                                     url: gatewayUrlState,
-                                    count: Math.max(30, parsedCount),
-                                    concurrency: Math.max(parsedConcurrency, 35),
-                                    delay: Math.max(parsedDelay, 1.5),
+                                    count: 30,
+                                    concurrency: Math.min(20, Math.max(parsedConcurrency, 12)),
+                                    delay: Math.max(parsedDelay, 1.1),
                                     signal,
                                     onLog: appendLog,
                                     onProgress: queueProgress,
@@ -766,8 +944,7 @@ export default function Visualizer() {
                                 startTask('no-lb', (signal) =>
                                   runNoLbCrashTest({
                                     targetServer: noLbTarget === 'random' ? null : noLbTarget,
-                                    count: Math.max(25, parsedCount),
-                                    concurrency: Math.max(parsedConcurrency, 20),
+                                    count: 26,
                                     signal,
                                     onLog: appendLog,
                                     onProgress: queueProgress,
@@ -784,28 +961,7 @@ export default function Visualizer() {
                                 startTask('with-lb', (signal) =>
                                   runWithLbSurvivalTest({
                                     url: gatewayUrlState,
-                                    count: Math.max(25, parsedCount),
-                                    concurrency: Math.max(parsedConcurrency, 20),
-                                    signal,
-                                    onLog: appendLog,
-                                    onProgress: queueProgress,
-                                  })
-                                ),
-                            },
-                            {
-                              id: 'stress',
-                              label: `Stress Test (${parsedCount})`,
-                              desc: `High-concurrency wave (${parsedConcurrency} workers)`,
-                              icon: Activity,
-                              dot: 'bg-blue-500',
-                              run: () =>
-                                startTask('stress', (signal) =>
-                                  runStressTest({
-                                    url: gatewayUrlState,
-                                    count: parsedCount,
-                                    concurrency: parsedConcurrency,
-                                    delay: parsedDelay,
-                                    label: 'STRESS TEST',
+                                    count: 30,
                                     signal,
                                     onLog: appendLog,
                                     onProgress: queueProgress,
@@ -1157,71 +1313,83 @@ export default function Visualizer() {
               }}
               className="overflow-hidden border-t border-black/[0.06] dark:border-white/[0.08]"
             >
-              <div className="bg-[#111216] rounded-b-2xl overflow-hidden">
-                <div className="flex items-center justify-between px-3 py-1.5 border-b border-white/[0.07] text-[10.5px] font-mono text-neutral-400">
-                  <div className="flex items-center gap-3">
-                    <span className="text-neutral-200 font-semibold">Traffic Console</span>
-                    {(progress.completed > 0 || progress.total > 0) && (
-                      <span className="tabular-nums">
-                        {progress.completed}
-                        {progress.total ? `/${progress.total}` : ''} ·{' '}
-                        <span className="text-emerald-400">{progress.ok} OK</span>
-                        {progress.fail > 0 && (
-                          <span className="text-rose-400"> · {progress.fail} Err</span>
-                        )}
+              {clusterMode === 'dummy' && hardMode ? (
+                <PacketTracerTerminal
+                  onHide={() => {
+                    setShowLogs(false);
+                    setHardModeTerminal(false);
+                  }}
+                />
+              ) : (
+                <div className="bg-[#111216] rounded-b-2xl overflow-hidden">
+                  <div className="flex items-center justify-between px-3 py-1.5 border-b border-white/[0.07] text-[10.5px] font-mono text-neutral-400">
+                    <div className="flex items-center gap-3">
+                      <span className="text-neutral-200 font-semibold">Traffic Console</span>
+                      <span className="px-1.5 py-0.5 rounded bg-white/[0.06] text-[9.5px] text-neutral-300">
+                        {clusterMode === 'live' ? 'Azure Live' : 'Dummy Sim'}
                       </span>
-                    )}
-                  </div>
-                  <div className="flex items-center gap-3">
-                    {(dispatchLogs.length > 0 || progress.completed > 0) && (
+                      {(progress.completed > 0 || progress.total > 0) && (
+                        <span className="tabular-nums">
+                          {progress.completed}
+                          {progress.total ? `/${progress.total}` : ''} ·{' '}
+                          <span className="text-emerald-400">{progress.ok} OK</span>
+                          {progress.fail > 0 && (
+                            <span className="text-rose-400"> · {progress.fail} Err</span>
+                          )}
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-3">
+                      {(dispatchLogs.length > 0 || progress.completed > 0) && (
+                        <button
+                          type="button"
+                          onClick={clearConsole}
+                          className="inline-flex items-center gap-1 text-neutral-400 hover:text-white cursor-pointer"
+                        >
+                          <Trash size={11} />
+                          <span>Clear</span>
+                        </button>
+                      )}
                       <button
                         type="button"
-                        onClick={clearConsole}
-                        className="inline-flex items-center gap-1 text-neutral-400 hover:text-white cursor-pointer"
+                        onClick={() => setShowLogs(false)}
+                        className="text-neutral-400 hover:text-white cursor-pointer"
                       >
-                        <Trash size={11} />
-                        <span>Clear</span>
+                        Hide
                       </button>
+                    </div>
+                  </div>
+
+                  <div
+                    ref={logBoxRef}
+                    data-lenis-prevent
+                    className="max-h-40 overflow-y-auto px-3 py-2 space-y-1 font-mono text-[10.5px] leading-relaxed"
+                  >
+                    {dispatchLogs.length === 0 ? (
+                      <div className="py-3 text-center text-neutral-500">
+                        No events yet — run Burst, Stream, or a Scenario above.
+                      </div>
+                    ) : (
+                      dispatchLogs.map((entry) => (
+                        <div
+                          key={entry.id}
+                          className={
+                            entry.level === 'error'
+                              ? 'text-rose-400'
+                              : entry.level === 'success'
+                              ? 'text-emerald-400'
+                              : entry.level === 'warning'
+                              ? 'text-amber-300'
+                              : 'text-sky-300'
+                          }
+                        >
+                          {entry.text}
+                        </div>
+                      ))
                     )}
-                    <button
-                      type="button"
-                      onClick={() => setShowLogs(false)}
-                      className="text-neutral-400 hover:text-white cursor-pointer"
-                    >
-                      Hide
-                    </button>
                   </div>
                 </div>
-
-                <div
-                  ref={logBoxRef}
-                  data-lenis-prevent
-                  className="max-h-40 overflow-y-auto px-3 py-2 space-y-1 font-mono text-[10.5px] leading-relaxed"
-                >
-                  {dispatchLogs.length === 0 ? (
-                    <div className="py-3 text-center text-neutral-500">
-                      No events yet — run Burst, Stream, or a Scenario above.
-                    </div>
-                  ) : (
-                    dispatchLogs.map((entry) => (
-                      <div
-                        key={entry.id}
-                        className={
-                          entry.level === 'error'
-                            ? 'text-rose-400'
-                            : entry.level === 'success'
-                            ? 'text-emerald-400'
-                            : entry.level === 'warning'
-                            ? 'text-amber-300'
-                            : 'text-sky-300'
-                        }
-                      >
-                        {entry.text}
-                      </div>
-                    ))
-                  )}
-                </div>
-              </div>
+              )}
             </motion.div>
           )}
         </AnimatePresence>

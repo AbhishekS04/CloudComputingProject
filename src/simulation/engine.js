@@ -94,6 +94,63 @@ class SimulationEngine {
     this.lastRawBackendStats = null;
     this.runBaseline = null;
     this.hasInitialBaseline = false;
+    this.localScenarioDelta = { total: 0, ok: 0, fail: 0, servers: {} };
+    this.simulatedCrashLocks = new Map();
+    this._onClusterRecover = (e) => {
+      const sid = e?.detail?.serverId || null;
+      this.clearSimulatedCrashes(sid);
+    };
+  }
+
+  markSimulatedCrash(serverId, { reason = 'Overload Saturation Circuit Breaker', durationMs = 60000 } = {}) {
+    if (!serverId) return;
+    this.simulatedCrashLocks.set(serverId, {
+      status: 'failed',
+      reason,
+      expiresAt: Date.now() + Math.max(5000, durationMs),
+    });
+    useSimulationStore.getState().failServer(serverId, reason);
+  }
+
+  clearSimulatedCrashes(serverId = null) {
+    if (serverId) {
+      this.simulatedCrashLocks.delete(serverId);
+    } else {
+      this.simulatedCrashLocks.clear();
+    }
+  }
+
+  isSimulatedCrashed(serverId) {
+    const entry = this.simulatedCrashLocks.get(serverId);
+    if (!entry) return false;
+    if (Date.now() > entry.expiresAt) {
+      this.simulatedCrashLocks.delete(serverId);
+      return false;
+    }
+    return true;
+  }
+
+  dispatchHealthCheckPulse(serverId, isHealthy = true) {
+    const store = useSimulationStore.getState();
+    const srv = store.servers.find((s) => s.id === serverId);
+    if (!srv || typeof window === 'undefined') return;
+    window.dispatchEvent(
+      new CustomEvent('lb-packet-event', {
+        detail: {
+          serverId: srv.id,
+          clientIp: '172.16.0.4',
+          isSuccess: Boolean(isHealthy),
+          healthCheck: true,
+          directNoLb: false,
+          crashed: !isHealthy,
+          latency: 8,
+          publicIp: srv.publicIp || srv.ip,
+          privateIp: srv.privateIp,
+          toastText: isHealthy ? 'HEALTHY' : 'UNHEALTHY',
+          timestamp: Date.now(),
+        },
+      })
+    );
   }
 
   /**
@@ -109,6 +166,7 @@ class SimulationEngine {
     this.pendingLogs = [];
     this.pendingServerDeltas = {};
     this.pendingMetricDelta = { total: 0, ok: 0, fail: 0, latency: null, exec: null, disp: null };
+    this.localScenarioDelta = { total: 0, ok: 0, fail: 0, servers: {} };
 
     const zeroStoreCounters = () => {
       useSimulationStore.setState((state) => ({
@@ -187,6 +245,9 @@ class SimulationEngine {
   start() {
     if (this.intervalId) return;
     this.lastSecondTime = Date.now();
+    if (typeof window !== 'undefined') {
+      window.addEventListener('bifrost-cluster-recover', this._onClusterRecover);
+    }
 
     this.syncFromBackend();
     this.probeClusterHealth();
@@ -211,6 +272,9 @@ class SimulationEngine {
   }
 
   stop() {
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('bifrost-cluster-recover', this._onClusterRecover);
+    }
     if (this.unsubscribeGateway) {
       this.unsubscribeGateway();
       this.unsubscribeGateway = null;
@@ -387,6 +451,10 @@ class SimulationEngine {
             clientIp: data.client_ip || '198.51.100.4',
             isSuccess,
             directNoLb: Boolean(data.direct_no_lb),
+            healthCheck: Boolean(data.health_check),
+            crashed: Boolean(data.crashed),
+            failoverFrom: data.failover_from || null,
+            toastText: data.toast_text || null,
             latency,
             publicIp: data.public_ip,
             privateIp: data.private_ip,
@@ -394,6 +462,25 @@ class SimulationEngine {
           }
         })
       );
+    }
+
+    // Track non-LB-routed events (Direct No-LB bypass or local crash bursts) so syncFromBackend preserves counts
+    const isLocalScenarioEvent =
+      Boolean(data.direct_no_lb) ||
+      Boolean(data.simulated_local) ||
+      String(data.request_id || '').startsWith('cb-crash-') ||
+      String(data.request_id || '').startsWith('nolb-');
+    if (isLocalScenarioEvent) {
+      this.localScenarioDelta.total += 1;
+      if (isSuccess) this.localScenarioDelta.ok += 1;
+      else this.localScenarioDelta.fail += 1;
+      if (serverId) {
+        const sEntry = this.localScenarioDelta.servers[serverId] || { total: 0, ok: 0, fail: 0 };
+        sEntry.total += 1;
+        if (isSuccess) sEntry.ok += 1;
+        else sEntry.fail += 1;
+        this.localScenarioDelta.servers[serverId] = sEntry;
+      }
     }
 
     // Batch Zustand state updates (prevents 60Hz React/Recharts re-render stutter under high concurrency)
@@ -465,7 +552,8 @@ class SimulationEngine {
       method: 'POST',
       latency,
       status: data.status_code || (isSuccess ? 200 : 502),
-      statusText: isSuccess ? 'OK' : 'Error'
+      statusText: isSuccess ? 'OK' : (data.crashed ? 'CRASHED' : 'Error'),
+      error: data.error || (data.crashed ? (data.toast_text || '503 Server Crashed') : null)
     };
 
     this.pendingLogs.push(newLog);
@@ -492,16 +580,17 @@ class SimulationEngine {
             (item.publicIp && s.publicIp && s.publicIp.includes(item.publicIp))
         );
         if (!d) return s;
+        const lockedCrashed = d.crashed || this.isSimulatedCrashed(s.id);
         const avgSample = d.latencyCount > 0 ? Math.round(d.latencySum / d.latencyCount) : s.avgLatency;
-        const cpuBump = d.crashed
+        const cpuBump = lockedCrashed
           ? 0
           : d.directNoLb
             ? Math.min(99, (s.cpu || 30) + Math.min(35, d.ok * 8))
             : Math.min(96, Math.max(18, (s.cpu || 25) + Math.min(20, d.total * 2)));
         return {
           ...s,
-          status: d.crashed ? 'failed' : s.status,
-          activeConnections: d.crashed ? 0 : Math.min(28, d.total),
+          status: lockedCrashed ? 'failed' : s.status,
+          activeConnections: lockedCrashed ? 0 : Math.min(28, d.total),
           cpu: cpuBump,
           totalRequests: (s.totalRequests || 0) + d.total,
           successfulRequests: (s.successfulRequests || 0) + d.ok,
@@ -622,9 +711,10 @@ class SimulationEngine {
       }
 
       const base = this.runBaseline;
-      const relTotal = base ? Math.max(0, rawTotal - base.total) : rawTotal;
-      const relOk = base ? Math.max(0, rawOk - base.ok) : rawOk;
-      const relFail = base ? Math.max(0, rawFail - base.fail) : rawFail;
+      const localD = this.localScenarioDelta || { total: 0, ok: 0, fail: 0, servers: {} };
+      const relTotal = (base ? Math.max(0, rawTotal - base.total) : rawTotal) + localD.total;
+      const relOk = (base ? Math.max(0, rawOk - base.ok) : rawOk) + localD.ok;
+      const relFail = (base ? Math.max(0, rawFail - base.fail) : rawFail) + localD.fail;
 
       const backendAlgoRaw = String(statsData?.algorithm || '').toUpperCase();
       const validBackendAlgo = ['ROUND_ROBIN', 'LEAST_CONNECTIONS', 'IP_HASH'].includes(backendAlgoRaw)
@@ -638,8 +728,9 @@ class SimulationEngine {
         const mappedServers = rawServers.map((srv, idx) => {
           const mapped = mapBackendServer(srv, idx, existingMap[srv.id]);
           const srvBase = base?.servers?.[srv.id];
-          const adjTotal = srvBase ? Math.max(0, (srv.total_requests || 0) - srvBase.total) : mapped.totalRequests;
-          const adjFail = srvBase ? Math.max(0, (srv.failed_requests || 0) - srvBase.failed) : mapped.failedRequests;
+          const srvLocal = localD.servers?.[srv.id] || { total: 0, ok: 0, fail: 0 };
+          const adjTotal = (srvBase ? Math.max(0, (srv.total_requests || 0) - srvBase.total) : mapped.totalRequests) + srvLocal.total;
+          const adjFail = (srvBase ? Math.max(0, (srv.failed_requests || 0) - srvBase.failed) : mapped.failedRequests) + srvLocal.fail;
           const adjOk = Math.max(0, adjTotal - adjFail);
           const withRunCounts = {
             ...mapped,
@@ -647,6 +738,16 @@ class SimulationEngine {
             successfulRequests: adjOk,
             failedRequests: adjFail,
           };
+          if (this.isSimulatedCrashed(withRunCounts.id)) {
+            const lockInfo = this.simulatedCrashLocks.get(withRunCounts.id);
+            return {
+              ...withRunCounts,
+              status: 'failed',
+              activeConnections: 0,
+              cpu: 0,
+              crashReason: lockInfo?.reason || existingMap[srv.id]?.crashReason || 'Crashed',
+            };
+          }
           if (withRunCounts.status === 'healthy' && (this.vmFailCounts[withRunCounts.id] || 0) >= this.OFFLINE_THRESHOLD) {
             return { ...withRunCounts, status: 'failed', activeConnections: 0, cpu: 0 };
           }
@@ -808,6 +909,13 @@ class SimulationEngine {
     let changed = false;
 
     const nextServers = latest.servers.map((srv) => {
+      if (this.isSimulatedCrashed(srv.id)) {
+        if (srv.status !== 'failed') {
+          changed = true;
+          return { ...srv, status: 'failed', activeConnections: 0, cpu: 0 };
+        }
+        return srv;
+      }
       if (!(srv.id in probeMap)) return srv;
       const isUp = probeMap[srv.id];
 
@@ -918,14 +1026,39 @@ class SimulationEngine {
     }
   }
 
-  dispatchSingleRequest({ fromTick = false } = {}) {
+  dispatchSingleRequest({
+    fromTick = false,
+    targetServerId = null,
+    clientIp = null,
+    directNoLb = false,
+    forceError = false,
+    failoverFrom = null,
+    toastText = null,
+    cpuDelta = null,
+    extraLatencyMs = 0,
+  } = {}) {
     const store = useSimulationStore.getState();
     const mockReq = generateMockRequest();
-    const selectedServer = algorithmManager.selectServer(
-      store.algorithm,
-      store.servers,
-      mockReq.clientIp
-    );
+    const resolvedClientIp = clientIp || mockReq.clientIp;
+    let eligibleServers = store.servers;
+    if (store.hardMode && store.clusterMode === 'dummy') {
+      const lbReady = Boolean(store.hardModePlugged?.lb && store.hardModeWifi);
+      eligibleServers = lbReady
+        ? store.servers.filter(
+            (s) =>
+              Boolean(store.hardModePlugged?.[s.id]) &&
+              Boolean(store.hardModeConnected?.[s.id]) &&
+              s.status === 'healthy'
+          )
+        : [];
+    }
+    const selectedServer = targetServerId
+      ? store.servers.find((s) => s.id === targetServerId) || null
+      : algorithmManager.selectServer(
+          store.algorithm,
+          eligibleServers,
+          resolvedClientIp
+        );
 
     const packetId = `pkt-${Date.now()}-${Math.random().toString(36).substr(2, 5)}`;
 
@@ -953,13 +1086,18 @@ class SimulationEngine {
       }));
 
       this.requestsThisSecond++;
-      return;
+      return { ok: false, serverId: 'none', elapsedMs: 12, statusCode: 503 };
     }
 
-    const isSuccess = selectedServer.status === 'degraded' ? Math.random() > 0.15 : true;
-    const latency = calculateServerLatency(selectedServer);
-    const statusCode = isSuccess ? 200 : 502;
-    const statusText = isSuccess ? 'OK' : 'Bad Gateway';
+    const nodeCrashed = selectedServer.status !== 'healthy' || forceError;
+    const isSuccess = nodeCrashed
+      ? false
+      : selectedServer.status === 'degraded'
+      ? Math.random() > 0.15
+      : true;
+    const latency = (nodeCrashed ? 8 : calculateServerLatency(selectedServer)) + Number(extraLatencyMs || 0);
+    const statusCode = nodeCrashed ? 503 : isSuccess ? 200 : 502;
+    const statusText = nodeCrashed ? 'Service Unavailable' : isSuccess ? 'OK' : 'Bad Gateway';
 
     // Dispatch visual event for 2D & 3D canvas (zero React lag)
     if (typeof window !== 'undefined') {
@@ -967,8 +1105,12 @@ class SimulationEngine {
         new CustomEvent('lb-packet-event', {
           detail: {
             serverId: selectedServer.id,
-            clientIp: mockReq.clientIp,
+            clientIp: resolvedClientIp,
             isSuccess,
+            directNoLb: Boolean(directNoLb),
+            crashed: Boolean(nodeCrashed),
+            failoverFrom,
+            toastText,
             latency,
             fromTick,
             publicIp: selectedServer.publicIp || selectedServer.ip,
@@ -980,14 +1122,26 @@ class SimulationEngine {
     }
 
     this.requestsThisSecond++;
-    this.latencySamplesThisSecond.push(latency);
+    if (isSuccess) {
+      this.latencySamplesThisSecond.push(latency);
+    }
 
     // Update server counters in state
     useSimulationStore.setState((state) => ({
       servers: state.servers.map((s) => {
         if (s.id === selectedServer.id) {
+          if (s.status !== 'healthy') {
+            return {
+              ...s,
+              activeConnections: 0,
+              cpu: 0,
+              totalRequests: s.totalRequests + 1,
+              failedRequests: s.failedRequests + 1,
+            };
+          }
           const newActive = s.activeConnections + 1;
-          const cpuBump = Math.min(96, s.cpu + Math.round(Math.random() * 3 + 1));
+          const bump = cpuDelta !== null ? cpuDelta : Math.round(Math.random() * 3 + 1);
+          const cpuBump = Math.min(99, Math.max(12, s.cpu + bump));
           return {
             ...s,
             activeConnections: newActive,
@@ -1004,20 +1158,26 @@ class SimulationEngine {
         ...state.metrics,
         totalRequests: state.metrics.totalRequests + 1,
         successfulRequests: state.metrics.successfulRequests + (isSuccess ? 1 : 0),
-        failedRequests: state.metrics.failedRequests + (isSuccess ? 0 : 1)
+        failedRequests: state.metrics.failedRequests + (isSuccess ? 0 : 1),
+        avgLatency: isSuccess ? latency : state.metrics.avgLatency,
       },
       requestLogs: [
         {
           id: mockReq.id,
           timestamp: mockReq.timestamp,
-          client: mockReq.client,
+          client: { ...mockReq.client, ip: resolvedClientIp },
           server: selectedServer,
           serverName: selectedServer.name,
-          endpoint: mockReq.endpoint,
+          endpoint: directNoLb
+            ? '/api/process (Direct No-LB)'
+            : failoverFrom
+            ? `/api/process (Failover from ${failoverFrom})`
+            : mockReq.endpoint,
           method: mockReq.method,
           latency,
           status: statusCode,
-          statusText
+          statusText: nodeCrashed ? 'CRASHED' : statusText,
+          error: nodeCrashed ? (selectedServer.crashReason || toastText || '503 Server Crashed') : null
         },
         ...state.requestLogs.slice(0, 199)
       ]
@@ -1028,6 +1188,7 @@ class SimulationEngine {
       useSimulationStore.setState((state) => ({
         servers: state.servers.map((s) => {
           if (s.id === selectedServer.id) {
+            if (s.status !== 'healthy') return { ...s, activeConnections: 0, cpu: 0 };
             return {
               ...s,
               activeConnections: Math.max(0, s.activeConnections - 1),
@@ -1038,6 +1199,8 @@ class SimulationEngine {
         })
       }));
     }, holdMs);
+
+    return { ok: isSuccess, serverId: selectedServer.id, elapsedMs: latency, statusCode, failoverFrom };
   }
 
   flushSecondMetrics(now) {

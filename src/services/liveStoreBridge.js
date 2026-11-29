@@ -5,7 +5,6 @@ import { getGatewayUrl } from '../lib/gatewayConfig';
 const ALGO_UI_TO_STORE = {
   'ROUND ROBIN': 'ROUND_ROBIN',
   'LEAST CONN': 'LEAST_CONNECTIONS',
-  'IP HASH': 'IP_HASH',
   'RANDOM': 'RANDOM',
   'WEIGHTED RR': 'WEIGHTED_ROUND_ROBIN',
 };
@@ -13,7 +12,6 @@ const ALGO_UI_TO_STORE = {
 const ALGO_STORE_TO_UI = {
   ROUND_ROBIN: 'ROUND ROBIN',
   LEAST_CONNECTIONS: 'LEAST CONN',
-  IP_HASH: 'IP HASH',
   RANDOM: 'RANDOM',
   WEIGHTED_ROUND_ROBIN: 'WEIGHTED RR',
 };
@@ -90,7 +88,7 @@ export function initLiveStoreBridge() {
         broadcastState();
       },
       cycleAlgorithm: () => {
-        const order = ['ROUND_ROBIN', 'LEAST_CONNECTIONS', 'IP_HASH', 'RANDOM', 'WEIGHTED_ROUND_ROBIN'];
+        const order = ['ROUND_ROBIN', 'LEAST_CONNECTIONS', 'RANDOM', 'WEIGHTED_ROUND_ROBIN'];
         const curr = useSimulationStore.getState().algorithm;
         const next = order[(order.indexOf(curr) + 1) % order.length];
         useSimulationStore.getState().setAlgorithm(next);
