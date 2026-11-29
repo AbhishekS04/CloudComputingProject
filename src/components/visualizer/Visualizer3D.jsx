@@ -2259,7 +2259,9 @@ export const LoadBalancerVisualizer = memo(function LoadBalancerVisualizer({ the
     const lastHud = { reqs: '', disp: '', srv: '', rps: '', rtt: '', rttOk: null };
     const syncHudMetrics = (st) => {
       const inLive = st.clusterMode === 'live';
+      const inHard = st.clusterMode === 'dummy' && Boolean(st.hardMode);
       const online = inLive ? Boolean(st.lbOnline) : true;
+      const bypassed = !inHard && Boolean(st.lbBypassed);
       const healthyCnt = (st.servers || []).filter((s) => s.status === 'healthy').length;
       const totalReqs = st.metrics?.totalRequests ?? 0;
       const failedReqs = st.metrics?.failedRequests ?? 0;
@@ -2272,7 +2274,7 @@ export const LoadBalancerVisualizer = memo(function LoadBalancerVisualizer({ the
       const reqsStr = failedReqs > 0
         ? `${totalReqs.toLocaleString()} (${failedReqs} err)`
         : `${totalReqs.toLocaleString()} reqs`;
-      const dispStr = online ? `${lbDisp} ms · ${activeConns}c` : 'OFFLINE';
+      const dispStr = !online ? 'OFFLINE' : bypassed ? 'OFF (BYPASSED)' : `${lbDisp} ms · ${activeConns}c`;
       const srvStr = !online ? 'PAUSED' : (healthyCnt > 0 ? `${srvExec} ms` : 'ERR 503');
       const rpsStr = `${rpsVal} req/s`;
       const rttStr = !online ? 'LB OFFLINE' : (healthyCnt > 0 ? `${avgRtt} ms` : 'NO NODES');
@@ -2352,6 +2354,7 @@ export const LoadBalancerVisualizer = memo(function LoadBalancerVisualizer({ the
     let lbNodeRef = null;
     let lbSwitchingArcEl = null;
     let currentLbOnline = IS_LIVE_BACKEND ? useSimulationStore.getState().lbOnline : true;
+    let currentLbBypassed = IS_LIVE_BACKEND ? Boolean(useSimulationStore.getState().lbBypassed) : false;
     let syncHardMode3DFn = null;
     let refreshPsuHoverFn = null;
     let wiresGroupEl = null;
@@ -2703,7 +2706,7 @@ export const LoadBalancerVisualizer = memo(function LoadBalancerVisualizer({ the
         const hv = nodeHovers.get('lb');
         const dy = (b ? b.offset : 0) + (hv ? hv.lift : 0);
         const flash = b ? b.flash : 0;
-        const idleBreath = currentLbOnline && !isPaused ? 0.14 + 0.08 * Math.sin(nowMs * 0.0032) : 0;
+        const idleBreath = currentLbOnline && !currentLbBypassed && !isPaused ? 0.14 + 0.08 * Math.sin(nowMs * 0.0032) : 0;
         const haloOp = Math.max(flash * 0.72, hv ? hv.glow * 0.55 : 0, idleBreath);
         const dyKey = dy.toFixed(2);
         const haloKey = haloOp.toFixed(2);
@@ -2775,7 +2778,7 @@ export const LoadBalancerVisualizer = memo(function LoadBalancerVisualizer({ the
       // Decay active wire glow overlays removed — clean solid wires
       refreshPsuHoverFn?.();
 
-      if (lbNodeRef?.lbLights && currentLbOnline) {
+      if (lbNodeRef?.lbLights && currentLbOnline && !currentLbBypassed) {
         if (lbLightPulseAge > 0) {
           lbLightPulseAge = Math.max(0, lbLightPulseAge - dt);
         }
@@ -3237,39 +3240,45 @@ export const LoadBalancerVisualizer = memo(function LoadBalancerVisualizer({ the
       refreshServerPillsUI();
     }
 
-    function setLoadBalancerOnline(online, announce = true) {
+    function setLoadBalancerOnline(online, announce = true, bypassed = currentLbBypassed) {
       currentLbOnline = Boolean(online);
+      currentLbBypassed = Boolean(bypassed);
+      const lbLit = currentLbOnline && !currentLbBypassed;
       if (!lbNodeRef) return;
 
-      lbNodeRef.topPath.setAttribute('fill', currentLbOnline ? 'url(#lb-top-grad)' : 'url(#srv-off-top-grad)');
-      lbNodeRef.wallPath.setAttribute('fill', currentLbOnline ? 'url(#lb-wall-grad)' : 'url(#srv-off-wall-grad)');
+      lbNodeRef.topPath.setAttribute('fill', lbLit ? 'url(#lb-top-grad)' : 'url(#srv-off-top-grad)');
+      lbNodeRef.wallPath.setAttribute('fill', lbLit ? 'url(#lb-wall-grad)' : 'url(#srv-off-wall-grad)');
 
-      const nextStroke = currentLbOnline ? palette.lbStroke : palette.srvOffStroke;
+      const nextStroke = lbLit ? palette.lbStroke : palette.srvOffStroke;
       lbNodeRef.topPath.setAttribute('stroke', nextStroke);
       lbNodeRef.wallPath.setAttribute('stroke', nextStroke);
 
-      const nextTitle = currentLbOnline ? palette.lbTitle : palette.srvOffTitle;
+      const nextTitle = lbLit ? palette.lbTitle : palette.srvOffTitle;
       lbNodeRef.t1?.setAttribute('fill', nextTitle);
       lbNodeRef.t2?.setAttribute('fill', nextTitle);
 
       if (lbNodeRef.globeEls) {
-        const iconCol = currentLbOnline ? palette.lbIcon : '#6e665c';
+        const iconCol = lbLit ? palette.lbIcon : '#6e665c';
         lbNodeRef.globeEls.forEach((el) => el.setAttribute('stroke', iconCol));
       }
 
-      if (!currentLbOnline) {
+      if (!lbLit) {
         lbNodeRef.haloRing?.setAttribute('opacity', '0');
       }
 
       if (lbNodeRef.subEl) {
-        lbNodeRef.subEl.textContent = currentLbOnline ? (STATE.loadBalancer.subtitle || ALGORITHMS[currentAlgoIdx]) : 'LB OFFLINE';
-        lbNodeRef.subEl.setAttribute('fill', currentLbOnline ? palette.lbSubtitle : palette.pillOfflineText);
+        lbNodeRef.subEl.textContent = !currentLbOnline
+          ? 'LB OFFLINE'
+          : currentLbBypassed
+          ? 'LB OFF • BYPASSED'
+          : (STATE.loadBalancer.subtitle || ALGORITHMS[currentAlgoIdx]);
+        lbNodeRef.subEl.setAttribute('fill', lbLit ? palette.lbSubtitle : palette.pillOfflineText);
       }
 
       if (lbNodeRef.lbLights) {
         const lights = lbNodeRef.lbLights;
-        const ventFill = currentLbOnline ? '#8c5a08' : '#302026';
-        const ventLip = currentLbOnline ? 'rgba(255, 244, 204, 0.28)' : 'rgba(255, 200, 200, 0.14)';
+        const ventFill = lbLit ? '#8c5a08' : '#302026';
+        const ventLip = lbLit ? 'rgba(255, 244, 204, 0.28)' : 'rgba(255, 200, 200, 0.14)';
         lights.leftVentSlots?.forEach(({ slot, lip }) => {
           slot.setAttribute('fill', ventFill);
           lip.setAttribute('stroke', ventLip);
@@ -3278,29 +3287,29 @@ export const LoadBalancerVisualizer = memo(function LoadBalancerVisualizer({ the
           slot.setAttribute('fill', ventFill);
           lip.setAttribute('stroke', ventLip);
         });
-        lights.livePillBg.setAttribute('fill', currentLbOnline ? '#4ade80' : '#fb7185');
-        lights.livePillText.textContent = currentLbOnline ? 'LIVE' : 'DOWN';
+        lights.livePillBg.setAttribute('fill', lbLit ? '#4ade80' : '#fb7185');
+        lights.livePillText.textContent = !currentLbOnline ? 'DOWN' : currentLbBypassed ? 'OFF' : 'LIVE';
         lights.portLeds.forEach((p) => {
-          p.el.setAttribute('fill', currentLbOnline ? p.baseColor : '#57242c');
-          p.el.setAttribute('opacity', currentLbOnline ? '0.9' : '0.45');
+          p.el.setAttribute('fill', lbLit ? p.baseColor : '#57242c');
+          p.el.setAttribute('opacity', lbLit ? '0.9' : '0.45');
         });
-        lights.hbLed1.setAttribute('fill', currentLbOnline ? '#4ade80' : '#fb7185');
-        lights.hbLed2.setAttribute('fill', currentLbOnline ? '#38bdf8' : '#fb7185');
+        lights.hbLed1.setAttribute('fill', lbLit ? '#4ade80' : '#fb7185');
+        lights.hbLed2.setAttribute('fill', lbLit ? '#38bdf8' : '#fb7185');
       }
 
       if (announce) {
         spawnIsometricFloorWave(
           STATE.loadBalancer.u,
           STATE.loadBalancer.v,
-          currentLbOnline ? palette.floorWaveOnline : palette.floorWaveOffline
+          lbLit ? palette.floorWaveOnline : palette.floorWaveOffline
         );
         const liveLbTop = getLiveNodeTopCenter('lb');
         spawnMacroToast(
           liveLbTop.x,
           liveLbTop.y - 44,
-          currentLbOnline ? 'LOAD BALANCER ONLINE' : 'LOAD BALANCER OFFLINE',
-          currentLbOnline ? palette.toastOkBg : palette.toastFailBg,
-          currentLbOnline ? palette.toastOkText : palette.toastFailText
+          !currentLbOnline ? 'LOAD BALANCER OFFLINE' : currentLbBypassed ? 'LB OFF (BYPASSED)' : 'LOAD BALANCER ONLINE',
+          lbLit ? palette.toastOkBg : palette.toastFailBg,
+          lbLit ? palette.toastOkText : palette.toastFailText
         );
       }
     }
@@ -3313,7 +3322,7 @@ export const LoadBalancerVisualizer = memo(function LoadBalancerVisualizer({ the
       const algo = ALGORITHMS[currentAlgoIdx];
       STATE.loadBalancer.subtitle = algo;
 
-      if (lbNodeRef && lbNodeRef.subEl && currentLbOnline) {
+      if (lbNodeRef && lbNodeRef.subEl && currentLbOnline && !currentLbBypassed) {
         lbNodeRef.subEl.textContent = algo;
         const liveLbTop = getLiveNodeTopCenter('lb');
         spawnMacroToast(
@@ -3766,13 +3775,14 @@ export const LoadBalancerVisualizer = memo(function LoadBalancerVisualizer({ the
           }
         } else {
           const liveOnline = st.clusterMode === 'live' ? Boolean(st.lbOnline) : true;
-          if (liveOnline !== currentLbOnline) {
-            setLoadBalancerOnline(liveOnline, false);
+          const liveBypassed = Boolean(st.lbBypassed);
+          if (liveOnline !== currentLbOnline || liveBypassed !== currentLbBypassed) {
+            setLoadBalancerOnline(liveOnline, false, liveBypassed);
           }
           STATE.servers.forEach((srv) => {
             applyServerVisualState(srv, srv.healthy, srv.healthy ? 'active' : 'off');
           });
-          if (lbNodeRef?.subEl && currentLbOnline) {
+          if (lbNodeRef?.subEl && currentLbOnline && !currentLbBypassed) {
             lbNodeRef.subEl.textContent = ALGORITHMS[currentAlgoIdx];
           }
         }
@@ -4531,7 +4541,7 @@ export const LoadBalancerVisualizer = memo(function LoadBalancerVisualizer({ the
       }
 
       refreshServerPillsUI();
-      setLoadBalancerOnline(currentLbOnline, false);
+      setLoadBalancerOnline(currentLbOnline, false, currentLbBypassed);
       syncHardMode3D(useSimulationStore.getState());
       syncResetLayoutBtn();
 
@@ -5405,6 +5415,7 @@ export const LoadBalancerVisualizer = memo(function LoadBalancerVisualizer({ the
       const inLiveMode = st.clusterMode === 'live';
       const inHardMode = st.clusterMode === 'dummy' && Boolean(st.hardMode);
       const nextLbOnline = inHardMode ? Boolean(st.hardModePlugged?.lb) : inLiveMode ? Boolean(st.lbOnline) : true;
+      const nextLbBypassed = inHardMode ? false : Boolean(st.lbBypassed);
       isPaused = !st.isRunning;
       targetRPS = st.targetRps;
 
@@ -5439,8 +5450,8 @@ export const LoadBalancerVisualizer = memo(function LoadBalancerVisualizer({ the
         });
         refreshServerPillsUI();
       }
-      if (nextLbOnline !== currentLbOnline) {
-        setLoadBalancerOnline(nextLbOnline, true);
+      if (nextLbOnline !== currentLbOnline || nextLbBypassed !== currentLbBypassed) {
+        setLoadBalancerOnline(nextLbOnline, true, nextLbBypassed);
       }
       syncHardMode3DFn?.(st);
     });

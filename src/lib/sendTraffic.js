@@ -998,6 +998,11 @@ export async function runNoLbCrashTest({
   simulationEngine.clearSimulatedCrashes();
   useSimulationStore.getState().recoverAllServers();
   await sleep(220, signal).catch(() => {});
+  if (signal?.aborted) {
+    useSimulationStore.getState().setLbBypassed(false);
+    return;
+  }
+  useSimulationStore.getState().setLbBypassed(true);
 
   const state = { active: 0, sent: 0, crashed: false, ok: 0, fail: 0, completed: 0 };
 
@@ -1204,7 +1209,9 @@ export async function runNoLbCrashTest({
     await sleep(150, signal).catch(() => {});
   }
 
-  if (!signal?.aborted) {
+  if (signal?.aborted && !state.crashed) {
+    useSimulationStore.getState().setLbBypassed(false);
+  } else if (!signal?.aborted) {
     onLog?.({
       id: `nolb-sum-${Date.now()}`,
       level: 'error',

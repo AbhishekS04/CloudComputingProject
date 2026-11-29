@@ -116,6 +116,8 @@ export default function Visualizer() {
   const toggleSimulation = useSimulationStore((state) => state.toggleSimulation);
   const lbOnline = useSimulationStore((state) => state.lbOnline);
   const lbPaused = useSimulationStore((state) => state.lbPaused);
+  const lbBypassed = useSimulationStore((state) => state.lbBypassed);
+  const setLbBypassed = useSimulationStore((state) => state.setLbBypassed);
   const setRemoteLbPaused = useSimulationStore((state) => state.setRemoteLbPaused);
   const isDarkMode = useSimulationStore((state) => state.isDarkMode);
   const setDarkMode = useSimulationStore((state) => state.setDarkMode);
@@ -269,6 +271,7 @@ export default function Visualizer() {
       stopActiveTask();
       return;
     }
+    if (useSimulationStore.getState().lbBypassed) setLbBypassed(false);
 
     if (clusterMode === 'dummy') {
       const totalDummy = parsedCount;
@@ -328,6 +331,7 @@ export default function Visualizer() {
   };
 
   const handleSingleRequest = async () => {
+    if (useSimulationStore.getState().lbBypassed) setLbBypassed(false);
     if (clusterMode === 'dummy') {
       if (hardMode) {
         playHardModeWarning();
@@ -398,6 +402,7 @@ export default function Visualizer() {
       stopActiveTask();
       return;
     }
+    if (useSimulationStore.getState().lbBypassed) setLbBypassed(false);
     if (clusterMode === 'dummy') {
       setTargetRps(parsedRate);
       const totalDummy = parsedCount;
@@ -446,7 +451,7 @@ export default function Visualizer() {
     );
   };
 
-  const hasUnhealthyVm = servers.some((s) => s.status !== 'healthy' && !s.healthy);
+  const hasUnhealthyVm = servers.some((s) => s.status !== 'healthy' && !s.healthy) || lbBypassed;
   const lastLog = dispatchLogs.length > 0 ? dispatchLogs[dispatchLogs.length - 1] : null;
   const gatewayShortHost = getGatewayHost(gatewayUrlState).replace(/:5000$/, '');
 

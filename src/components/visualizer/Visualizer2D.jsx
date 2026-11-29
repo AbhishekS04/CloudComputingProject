@@ -263,6 +263,7 @@ const Visualizer2D = memo(function Visualizer2D({
   const storeToggleSimulation = useSimulationStore((state) => state.toggleSimulation);
   const storeIsRunning = useSimulationStore((state) => state.isRunning);
   const storeLbOnline = useSimulationStore((state) => state.lbOnline);
+  const storeLbBypassed = useSimulationStore((state) => state.lbBypassed);
   const storeClusterMode = useSimulationStore((state) => state.clusterMode);
   const storeMetrics = useSimulationStore((state) => state.metrics);
   const storeTargetRps = useSimulationStore((state) => state.targetRps);
@@ -275,6 +276,8 @@ const Visualizer2D = memo(function Visualizer2D({
   const setHardModeTerminal = useSimulationStore((state) => state.setHardModeTerminal);
   const inHardMode = storeClusterMode === 'dummy' && storeHardMode;
   const isLbOffline = (IS_LIVE_BACKEND && storeClusterMode === 'live' && !storeLbOnline) || (inHardMode && !hardModePlugged.lb);
+  const isLbBypassed = !inHardMode && Boolean(storeLbBypassed);
+  const isLbVisuallyOff = isLbOffline || isLbBypassed;
   const [servers, setServers] = useState(() => INITIAL_SERVERS);
 
   const prevServerHealthRef = useRef({});
@@ -1609,7 +1612,7 @@ const Visualizer2D = memo(function Visualizer2D({
           />
           <MetricCard
             label="LB DISPATCH"
-            value={isLbOffline ? 'OFFLINE' : `${Math.round(storeMetrics.lbDispatch ?? metrics.dispatch)} ms · ${storeMetrics.activeConnectionsTotal ?? 0}c`}
+            value={isLbOffline ? 'OFFLINE' : isLbBypassed ? 'OFF (BYPASSED)' : `${Math.round(storeMetrics.lbDispatch ?? metrics.dispatch)} ms · ${storeMetrics.activeConnectionsTotal ?? 0}c`}
             icon="route"
             isDark={isDark}
           />
@@ -2052,15 +2055,15 @@ const Visualizer2D = memo(function Visualizer2D({
             }}
           >
             <g ref={lbBounceRef}>
-              {/* 2.5D Extruded Golden Amber Bottom Shadow Block (or gray when LB offline) */}
+              {/* 2.5D Extruded Golden Amber Bottom Shadow Block (or gray when LB offline/bypassed) */}
               <rect
                 x="4.5"
                 y="6.5"
                 width={layout.LB.w}
                 height={layout.LB.h}
                 rx="14"
-                fill={isLbOffline ? palette.srvOffWall50 : palette.lbWall48}
-                stroke={isLbOffline ? palette.srvOffStroke : palette.lbStroke}
+                fill={isLbVisuallyOff ? palette.srvOffWall50 : palette.lbWall48}
+                stroke={isLbVisuallyOff ? palette.srvOffStroke : palette.lbStroke}
                 strokeWidth="2.6"
               />
               {/* Top Golden Amber Surface */}
@@ -2070,8 +2073,8 @@ const Visualizer2D = memo(function Visualizer2D({
                 width={layout.LB.w}
                 height={layout.LB.h}
                 rx="14"
-                fill={isLbOffline ? 'url(#srv-off-grad)' : 'url(#lb-top-grad)'}
-                stroke={isLbOffline ? palette.srvOffStroke : palette.lbStroke}
+                fill={isLbVisuallyOff ? 'url(#srv-off-grad)' : 'url(#lb-top-grad)'}
+                stroke={isLbVisuallyOff ? palette.srvOffStroke : palette.lbStroke}
                 strokeWidth="2.6"
               />
               {/* Crisp White Bevel Highlight */}
@@ -2099,9 +2102,9 @@ const Visualizer2D = memo(function Visualizer2D({
 
               {/* Globe Icon */}
               <g transform="translate(38, 37)">
-                <circle cx="0" cy="0" r="14.5" fill={palette.portRingFill} stroke={isLbOffline ? '#6e665c' : palette.lbIcon} strokeWidth="2.3" />
-                <ellipse cx="0" cy="0" rx="6.8" ry="14.5" fill="none" stroke={isLbOffline ? '#6e665c' : palette.lbIcon} strokeWidth="2.1" />
-                <line x1="-14" y1="0" x2="14" y2="0" stroke={isLbOffline ? '#6e665c' : palette.lbIcon} strokeWidth="2.1" />
+                <circle cx="0" cy="0" r="14.5" fill={palette.portRingFill} stroke={isLbVisuallyOff ? '#6e665c' : palette.lbIcon} strokeWidth="2.3" />
+                <ellipse cx="0" cy="0" rx="6.8" ry="14.5" fill="none" stroke={isLbVisuallyOff ? '#6e665c' : palette.lbIcon} strokeWidth="2.1" />
+                <line x1="-14" y1="0" x2="14" y2="0" stroke={isLbVisuallyOff ? '#6e665c' : palette.lbIcon} strokeWidth="2.1" />
               </g>
 
               {/* Title & VIP */}
@@ -2112,7 +2115,7 @@ const Visualizer2D = memo(function Visualizer2D({
                 fontFamily="'Inter', sans-serif"
                 fontSize="16.5"
                 fontWeight="800"
-                fill={isLbOffline ? palette.srvOffTitle : palette.lbTitle}
+                fill={isLbVisuallyOff ? palette.srvOffTitle : palette.lbTitle}
               >
                 Load Balancer Core
               </text>
@@ -2123,14 +2126,14 @@ const Visualizer2D = memo(function Visualizer2D({
                 fontFamily="'JetBrains Mono', monospace"
                 fontSize="11.5"
                 fontWeight="700"
-                fill={isLbOffline ? palette.pillOfflineText : palette.lbSubtitle}
+                fill={isLbVisuallyOff ? palette.pillOfflineText : palette.lbSubtitle}
               >
-                {isLbOffline ? `GATEWAY OFFLINE · ${getGatewayHost()}` : `Pub: ${getGatewayHost()} · Priv: 172.16.0.4`}
+                {isLbOffline ? `GATEWAY OFFLINE · ${getGatewayHost()}` : isLbBypassed ? `LB BYPASSED · DIRECT TRAFFIC` : `Pub: ${getGatewayHost()} · Priv: 172.16.0.4`}
               </text>
 
               {/* Divider & Junction Node */}
-              <line x1="14" y1="73" x2={layout.LB.w - 14} y2="73" stroke={isLbOffline ? palette.srvOffStroke : palette.lbStroke} strokeWidth="1.9" />
-              <circle cx={layout.LB.w / 2} cy="73" r="4.6" fill={isLbOffline ? '#9e9687' : palette.rippleReq} stroke={isLbOffline ? palette.srvOffStroke : palette.lbStroke} strokeWidth="2" />
+              <line x1="14" y1="73" x2={layout.LB.w - 14} y2="73" stroke={isLbVisuallyOff ? palette.srvOffStroke : palette.lbStroke} strokeWidth="1.9" />
+              <circle cx={layout.LB.w / 2} cy="73" r="4.6" fill={isLbVisuallyOff ? '#9e9687' : palette.rippleReq} stroke={isLbVisuallyOff ? palette.srvOffStroke : palette.lbStroke} strokeWidth="2" />
 
               {/* Active Algorithm Pill */}
               <rect
@@ -2139,7 +2142,7 @@ const Visualizer2D = memo(function Visualizer2D({
                 width="196"
                 height="33"
                 rx="8"
-                fill={isLbOffline ? palette.pillOfflineBg : palette.pillBg}
+                fill={isLbVisuallyOff ? palette.pillOfflineBg : palette.pillBg}
                 stroke={palette.pillBorder}
                 strokeWidth="2.1"
               />
@@ -2151,7 +2154,7 @@ const Visualizer2D = memo(function Visualizer2D({
                 fontSize="12"
                 fontWeight="800"
                 letterSpacing="0.06em"
-                fill={isLbOffline ? palette.pillOfflineText : palette.pillText}
+                fill={isLbVisuallyOff ? palette.pillOfflineText : palette.pillText}
               >
                 {inHardMode
                   ? !hardModePlugged.lb
@@ -2159,7 +2162,7 @@ const Visualizer2D = memo(function Visualizer2D({
                     : !hardModeWifi
                     ? '[ PWR ON • NEED WIFI ]'
                     : `[ ${ALGORITHMS[algoIdx]} ]`
-                  : `[ ${isLbOffline ? 'LB OFFLINE' : ALGORITHMS[algoIdx]} ]`}
+                  : `[ ${isLbOffline ? 'LB OFFLINE' : isLbBypassed ? 'LB OFF • BYPASSED' : ALGORITHMS[algoIdx]} ]`}
               </text>
             </g>
           </g>

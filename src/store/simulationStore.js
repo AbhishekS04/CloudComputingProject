@@ -60,6 +60,7 @@ export const useSimulationStore = create((set, get) => ({
   isRunning: true,
   lbOnline: true,
   lbPaused: false,
+  lbBypassed: false,
   recoveryVersion: 0,
   clusterMode: import.meta.env.VITE_CLUSTER_MODE || 'live', // 'live' | 'dummy'
   targetRps: 6, // Requests per second
@@ -162,6 +163,7 @@ export const useSimulationStore = create((set, get) => ({
       };
       return {
         clusterMode: mode,
+        lbBypassed: false,
         hardMode: false,
         hardModeWifi: false,
         hardModeTerminalOpen: false,
@@ -208,6 +210,7 @@ export const useSimulationStore = create((set, get) => ({
     if (get().clusterMode !== 'dummy') return false;
     set({
       hardMode: true,
+      lbBypassed: false,
       hardModeWifi: false,
       hardModePlugged: { lb: false, 'dummy-1': false, 'dummy-2': false, 'dummy-3': false },
       hardModeConnected: { lb: false, 'dummy-1': false, 'dummy-2': false, 'dummy-3': false },
@@ -236,6 +239,7 @@ export const useSimulationStore = create((set, get) => ({
     const pool = isLive ? DEFAULT_SERVERS : DUMMY_SERVERS;
     set({
       hardMode: false,
+      lbBypassed: false,
       hardModeWifi: false,
       hardModeTerminalOpen: false,
       servers: pool.map((s) => ({
@@ -500,7 +504,7 @@ export const useSimulationStore = create((set, get) => ({
       activeConnections: 0,
       crashReason: null
     }));
-    set((state) => ({ servers, recoveryVersion: state.recoveryVersion + 1 }));
+    set((state) => ({ servers, lbBypassed: false, recoveryVersion: state.recoveryVersion + 1 }));
     if (typeof window !== 'undefined') {
       window.dispatchEvent(new CustomEvent('bifrost-cluster-recover', { detail: { serverId: null } }));
     }
@@ -597,7 +601,7 @@ export const useSimulationStore = create((set, get) => ({
       }
       return s;
     });
-    set((state) => ({ servers, recoveryVersion: state.recoveryVersion + 1 }));
+    set((state) => ({ servers, lbBypassed: false, recoveryVersion: state.recoveryVersion + 1 }));
     if (typeof window !== 'undefined') {
       window.dispatchEvent(new CustomEvent('bifrost-cluster-recover', { detail: { serverId } }));
     }
@@ -608,6 +612,8 @@ export const useSimulationStore = create((set, get) => ({
       description: 'System restarted and passed consecutive health checks.'
     });
   },
+
+  setLbBypassed: (lbBypassed) => set({ lbBypassed: Boolean(lbBypassed) }),
 
   updateServerWeight: (serverId, weight) => {
     const servers = get().servers.map((s) => {
@@ -627,6 +633,7 @@ export const useSimulationStore = create((set, get) => ({
       isRunning: true,
       lbOnline: true,
       lbPaused: false,
+      lbBypassed: false,
       targetRps: 6,
       algorithm: 'ROUND_ROBIN',
       servers: serverPool.map((s) => ({
